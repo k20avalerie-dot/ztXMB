@@ -94,6 +94,7 @@ struct server {
 	struct wl_list apps; /* app.link; mapped apps, most recent first */
 	struct wl_list all_apps; /* app.all_link; also those not mapped yet */
 	struct app *active, *activated;
+	uint32_t next_serial; /* unique per app, for protocol identification */
 	struct app *x11_focus; /* override-redirect window that wants keys */
 	struct wl_listener new_toplevel, new_decoration, xdg_activate;
 
@@ -154,7 +155,7 @@ struct server {
 	char next_output[64]; /* "Start on" from the menu: next mapped app goes here, once */
 	struct wl_list shell_resources;
 	uint32_t sent_running;
-	char *sent_app_id, *sent_title;
+	char *sent_app_id, *sent_title, *sent_output;
 
 	/* xwayland.c */
 #if ZRN_XWAYLAND
@@ -197,6 +198,7 @@ struct app {
 	struct output *output;
 	char output_name[64]; /* where it belongs, kept while the output is gone */
 	bool mapped;
+	uint32_t serial;    /* unique per app, assigned at creation */
 	bool unmanaged;     /* override-redirect X11 window; never in s->apps */
 	bool fullscreen;    /* else it fills the usable area */
 	bool asked_fullscreen;

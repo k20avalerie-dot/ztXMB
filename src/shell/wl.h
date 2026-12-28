@@ -23,6 +23,13 @@ void display_query(DisplayDone done, void *user);
 void display_set(const char *name, const char *mode, int rotation, int primary);
 void displays_changed(void); /* the compositor applied a change */
 
+/* ---- open apps ---- */
+typedef struct { uint32_t serial; char *id, *title, *output; } AppEntry;
+GPtrArray *app_list(void); /* last get_apps answer; refreshed on state changes */
+void close_app_serial(uint32_t serial);
+void tile_move_serial(uint32_t serial, const char *name);
+void tile_resize_serial(uint32_t serial, int mode);
+
 /* ---- tiling: secondary displays only ---- */
 /* Names of the in-layout displays that are not the primary. Empty
  * until the compositor has answered; the first call asks for them. */

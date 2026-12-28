@@ -140,33 +140,53 @@ static bool tile_candidate(struct app *a) {
  * created, so the first app on a secondary display fills it and the
  * second one sits beside it. Does not call app_layout, so app_layout
  * can call it without looping. */
+/* One tile per app, not per window: extra windows of an app with
+ * the same app id share its representative's box, so a browser's
+ * second window no longer squeezes the main one. */
+static bool same_app(struct app *a, struct app *b) {
+	const char *x = app_id(a), *y = app_id(b);
+	return x && *x && y && *y && !strcmp(x, y);
+}
+
 static void tile_assign_boxes(struct output *o) {
-	struct app *list[32];
+	struct app *list[32]; /* one representative per app */
 	int n = 0;
 	struct app *a;
 	wl_list_for_each(a, &o->s->all_apps, all_link) {
-		if (a->output == o && tile_candidate(a) && n < 32) {
-			a->tiled = true;
-			list[n++] = a;
-		} else if (a->output == o) {
+		if (a->output != o) continue;
+		if (!tile_candidate(a)) {
 			a->tiled = false;
+			continue;
 		}
+		a->tiled = true;
+		bool seen = false;
+		for (int i = 0; i < n; i++)
+			if (same_app(a, list[i])) { seen = true; break; }
+		if (!seen && n < 32)
+			list[n++] = a;
 	}
 	if (n == 1 && list[0]->solo_frac < 1.0) {
 		/* A lone tiled app may be sized by hand from the menu; the
 		 * fraction only applies while it is alone on the display. */
 		int gap = TILE_GAP;
 		int w = o->usable.width - 2 * gap, h = o->usable.height - 2 * gap;
-		if (w > 0 && h > 0) {
+		if (w > 0 && h > 0)
 			list[0]->tile_box = (struct wlr_box){o->usable.x + gap,
-				o->usable.y + gap,
-				(int)(w * list[0]->solo_frac), h};
-		}
+				o->usable.y + gap, (int)(w * list[0]->solo_frac), h};
 	} else if (n) {
 		struct wlr_box boxes[32];
 		tile_compute(&o->usable, n, boxes);
 		for (int i = 0; i < n; i++)
 			list[i]->tile_box = boxes[i];
+	}
+	/* Every window of a tiled app gets its group's box. */
+	wl_list_for_each(a, &o->s->all_apps, all_link) {
+		if (a->output != o || !a->tiled) continue;
+		for (int i = 0; i < n; i++)
+			if (a == list[i] || same_app(a, list[i])) {
+				a->tile_box = list[i]->tile_box;
+				break;
+			}
 	}
 	if (n) {
 		log_line("tile %s: %d app(s)", o->wlr->name, n);
@@ -537,6 +557,7 @@ static void on_new_toplevel(struct wl_listener *l, void *data) {
 		a->type = APP_XDG;
 		a->xdg = t;
 		a->solo_frac = 1.0;
+		a->serial = ++s->next_serial;
 	}
 	if (!a || !app_create_tree(a, s->apps_tree)) {
 		free(a);

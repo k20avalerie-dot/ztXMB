@@ -13,6 +13,7 @@
 #include "notify.h"
 #include "padmap.h"
 #include "settings.h"
+#include "wl.h"
 #include "status.h"
 #include "text.h"
 #include "ui_state.h"
@@ -163,21 +164,26 @@ void app_menu_toggle(void)
         app_set_mode(MODE_HIDDEN);
 }
 
-void app_state_changed(unsigned running, const char *id, const char *title)
+void app_state_changed(unsigned running, const char *id, const char *title, const char *output)
 {
     unsigned before = app.running;
     app.running = running;
     g_free(app.app_id);
     g_free(app.app_title);
+    g_free(app.active_output);
     app.app_id = g_strdup(id);
     app.app_title = g_strdup(title);
+    app.active_output = g_strdup(output ? output : "");
     ui_rebuild("cat:game");
     if (running > before) {
         /* A dialog of the running program does not close the menu over it. */
         bool wanted = ui.launching || app.mode == MODE_HOME;
         ui_launch_done();
         boot_skip();
-        if (wanted)
+        /* An app on a secondary display does not black out the primary:
+         * the menu stays up here; only an app on the primary hides it. */
+        const char *primary = tile_primary();
+        if (wanted && (!output || !*output || !primary || !strcmp(output, primary)))
             app_set_mode(MODE_HIDDEN);
     } else if (!running && before) {
         app_set_mode(MODE_HOME);

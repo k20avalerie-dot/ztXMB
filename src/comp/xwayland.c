@@ -209,6 +209,7 @@ static void on_new_xsurface(struct wl_listener *l, void *data) {
 	a->s = s;
 	a->type = APP_X11;
 	a->xs = xs;
+	a->serial = ++s->next_serial;
 	xs->data = a;
 	wl_list_insert(&s->all_apps, &a->all_link);
 	listen(&xs->events.associate, &a->associate, on_associate);

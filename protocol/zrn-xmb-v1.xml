@@ -6,7 +6,7 @@
     session. Private to zrn-xmb; both sides are always built together.
   </description>
 
-  <interface name="zrn_xmb_manager_v1" version="4">
+  <interface name="zrn_xmb_manager_v1" version="5">
     <description summary="menu shell control">
       The "active app" is the toplevel that has, or last had, keyboard focus.
 
@@ -117,6 +117,36 @@
       <arg name="mode" type="uint"/>
     </request>
 
+    <request name="get_apps">
+      <description summary="ask for every open app">
+        The compositor replies with one app_info event per mapped
+        app, then apps_done. serial uniquely identifies an app.
+      </description>
+    </request>
+
+    <request name="close_app">
+      <description summary="close the app with this serial">
+        Does nothing when no such app is open.
+      </description>
+      <arg name="serial" type="uint"/>
+    </request>
+
+    <request name="tile_move_serial">
+      <description summary="move the app with this serial to a display">
+        Like tile_move_active, but for a chosen app.
+      </description>
+      <arg name="serial" type="uint"/>
+      <arg name="name" type="string" summary="connector name, e.g. HDMI-A-1"/>
+    </request>
+
+    <request name="tile_resize_serial">
+      <description summary="resize the app with this serial">
+        Like tile_resize_active, but for a chosen app.
+      </description>
+      <arg name="serial" type="uint"/>
+      <arg name="mode" type="uint"/>
+    </request>
+
     <event name="menu_toggle">
       <description summary="the user asked for the menu">
         Super was pressed and released alone, or the gamepad Guide button was
@@ -132,6 +162,19 @@
       <arg name="running" type="uint" summary="number of mapped toplevels"/>
       <arg name="app_id" type="string" summary="app id (or X11 class) of the active app"/>
       <arg name="title" type="string" summary="title of the active app"/>
+      <arg name="active_output" type="string" summary="connector of the active app, or empty"/>
+    </event>
+
+    <event name="app_info">
+      <description summary="one open app, from get_apps"/>
+      <arg name="serial" type="uint" summary="unique app serial"/>
+      <arg name="app_id" type="string" summary="app id (or X11 class)"/>
+      <arg name="title" type="string" summary="window title"/>
+      <arg name="output" type="string" summary="connector it is on"/>
+    </event>
+
+    <event name="apps_done">
+      <description summary="no more app_info events follow"/>
     </event>
 
     <event name="output_info">
