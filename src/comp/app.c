@@ -120,9 +120,12 @@ static bool wants_float(struct app *a) {
 		return xwin_wants_float(a);
 	}
 #endif
-	struct wlr_xdg_toplevel_state *st = &a->xdg->current;
-	return a->xdg->parent || (st->min_width > 0 && st->min_height > 0 &&
-		st->min_width == st->max_width && st->min_height == st->max_height);
+	/* Dialogs/popups float. Fixed-size main windows (Lutris,
+	 * EasyEffects, ...) tile like everything else; forcing them
+	 * to float left them stranded at primary coordinates when
+	 * moved to a secondary display. */
+	(void)a;
+	return a->xdg->parent;
 }
 
 /* Tiling is for secondary displays by default. The primary only
@@ -161,7 +164,7 @@ static void tile_assign_boxes(struct output *o) {
 		a->tiled = true;
 		bool seen = false;
 		for (int i = 0; i < n; i++)
-			if (same_app(a, list[i])) { seen = true; break; }
+			if (a == list[i] || same_app(a, list[i])) { seen = true; break; }
 		if (!seen && n < 32)
 			list[n++] = a;
 	}
@@ -170,8 +173,10 @@ static void tile_assign_boxes(struct output *o) {
 		struct app *k = list[i];
 		int j = i - 1;
 		while (j >= 0 && (list[j]->tile_pos < 0 ||
-					(k->tile_pos >= 0 && list[j]->tile_pos > k->tile_pos)))
-			list[j + 1] = list[j--];
+					(k->tile_pos >= 0 && list[j]->tile_pos > k->tile_pos))) {
+			list[j + 1] = list[j];
+			j--;
+		}
 		list[j + 1] = k;
 	}
 	for (int i = 0; i < n; i++)
@@ -203,9 +208,12 @@ static void tile_assign_boxes(struct output *o) {
 		log_line("tile %s: %d app(s)", o->wlr->name, n);
 		for (int i = 0; i < n; i++) {
 			const char *id = app_id(list[i]);
-			log_line("  %s -> %dx%d at %d,%d solo=%.3f", id && *id ? id : "(no app id)",
-				list[i]->tile_box.width, list[i]->tile_box.height,
-				list[i]->tile_box.x, list[i]->tile_box.y, list[i]->solo_frac);
+			const char *tt = app_title(list[i]);
+			log_line("  #%u %s (%s) -> %dx%d at %d,%d solo=%.3f",
+				list[i]->serial, id && *id ? id : "(no app id)",
+				tt && *tt ? tt : "?", list[i]->tile_box.width,
+				list[i]->tile_box.height, list[i]->tile_box.x,
+				list[i]->tile_box.y, list[i]->solo_frac);
 		}
 	}
 }

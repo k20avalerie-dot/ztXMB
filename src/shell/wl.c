@@ -725,20 +725,28 @@ static void mgr_toggle(void *d, struct zrn_xmb_manager_v1 *m)
 }
 
 static struct { bool pending; uint32_t running; char *id, *title, *output; } early;
-static uint32_t last_count = UINT32_MAX;
+static bool apps_pending, apps_again;
+
+static void request_apps(void)
+{
+    if (!C.manager) return;
+    if (apps_pending) { apps_again = true; return; }
+    apps_pending = true;
+    if (C.apps_build)
+        g_ptr_array_free(C.apps_build, TRUE);
+    C.apps_build = NULL;
+    zrn_xmb_manager_v1_get_apps(C.manager);
+}
 
 static void mgr_state(void *d, struct zrn_xmb_manager_v1 *m, uint32_t running, const char *id, const char *title, const char *output)
 {
     (void)d, (void)m;
     if (C.started) {
         app_state_changed(running, id, title, output);
-        if (C.manager && running != last_count) {
-            last_count = running;
-            if (C.apps_build)
-                g_ptr_array_free(C.apps_build, TRUE);
-            C.apps_build = NULL;
-            zrn_xmb_manager_v1_get_apps(C.manager);
-        }
+        /* Refresh on every state change (focus, output, map, unmap),
+         * not only when the count changes: an app that opens without
+         * taking focus was invisible until another app quit. */
+        request_apps();
         return;
     }
     early.pending = true; /* the menu does not exist yet */
@@ -757,6 +765,9 @@ static void mgr_app_info(void *d, struct zrn_xmb_manager_v1 *m, uint32_t serial,
     (void)d, (void)m;
     if (!C.apps_build)
         C.apps_build = g_ptr_array_new_with_free_func((GDestroyNotify)g_free);
+    for (unsigned i = 0; i < C.apps_build->len; i++)
+        if (((AppEntry *)C.apps_build->pdata[i])->serial == serial)
+            return; /* stale stream still answering: never duplicate */
     AppEntry *e = g_new0(AppEntry, 1);
     *e = (AppEntry){.serial = serial, .id = g_strdup(id), .title = g_strdup(title), .output = g_strdup(output)};
     g_ptr_array_add(C.apps_build, e);
@@ -769,6 +780,11 @@ static void mgr_apps_done(void *d, struct zrn_xmb_manager_v1 *m)
         g_ptr_array_free(C.apps, TRUE);
     C.apps = C.apps_build;
     C.apps_build = NULL;
+    apps_pending = false;
+    if (apps_again) {
+        apps_again = false;
+        request_apps();
+    }
 }
 
 static void mgr_output_info(void *d, struct zrn_xmb_manager_v1 *m, const char *name,
@@ -1113,8 +1129,8 @@ void tile_resize_active(int mode)
 
 GPtrArray *app_list(void)
 {
-    if (C.manager && !C.apps)
-        zrn_xmb_manager_v1_get_apps(C.manager);
+    if (C.manager && !C.apps && !apps_pending)
+        request_apps();
     return C.apps;
 }
 
