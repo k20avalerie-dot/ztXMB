@@ -22,4 +22,13 @@ void display_query(DisplayDone done, void *user);
  * rotation: -1 keep, else 0/90/180/270. */
 void display_set(const char *name, const char *mode, int rotation, int primary);
 void displays_changed(void); /* the compositor applied a change */
+
+/* ---- tiling: secondary displays only ---- */
+/* Names of the in-layout displays that are not the primary. Empty
+ * until the compositor has answered; the first call asks for them. */
+GPtrArray *tile_secondaries(void);
+void tile_next(const char *name); /* the next app started goes here */
+/* Pin (assign=1) or unpin (assign=2) an app id to a display. */
+void tile_assign(const char *name, const char *app_id, int assign);
+void tile_move_active(const char *name);
 #endif

@@ -124,18 +124,83 @@ static bool wants_float(struct app *a) {
 		st->min_width == st->max_width && st->min_height == st->max_height);
 }
 
+/* Tiling is for secondary displays only. A dialog or a fixed-size
+ * window (wants_float) and a fullscreen app keep their own placement. */
+static bool tile_candidate(struct app *a) {
+	return a->output && !output_is_primary(a->s, a->output) &&
+		!a->unmanaged && !a->fullscreen && !wants_float(a);
+}
+
+/* Re-box every candidate on one display, in the order the apps were
+ * created, so the first app on a secondary display fills it and the
+ * second one sits beside it. Does not call app_layout, so app_layout
+ * can call it without looping. */
+static void tile_assign_boxes(struct output *o) {
+	struct app *list[32];
+	int n = 0;
+	struct app *a;
+	wl_list_for_each(a, &o->s->all_apps, all_link) {
+		if (a->output == o && tile_candidate(a) && n < 32) {
+			a->tiled = true;
+			list[n++] = a;
+		} else if (a->output == o) {
+			a->tiled = false;
+		}
+	}
+	if (n) {
+		struct wlr_box boxes[32];
+		tile_compute(&o->usable, n, boxes);
+		for (int i = 0; i < n; i++)
+			list[i]->tile_box = boxes[i];
+	}
+}
+
+void tile_relayout(struct server *s) {
+	struct output *o;
+	wl_list_for_each(o, &s->outputs, link) {
+		if (o->in_layout && !output_is_primary(s, o)) {
+			struct app *a;
+			wl_list_for_each(a, &s->all_apps, all_link) {
+				if (a->output == o && a->mapped && !a->unmanaged)
+					app_layout(a);
+			}
+		}
+	}
+}
+
+void tile_move_app(struct server *s, struct app *a, struct output *o) {
+	if (!a->mapped || !o || !o->in_layout || a->output == o)
+		return;
+	const char *id = app_id(a);
+	if (id && *id) {
+		if (a->output_name[0] && strcmp(a->output_name, o->wlr->name))
+			tile_assign(a->output_name, id, false);
+		tile_assign(o->wlr->name, id, true);
+	}
+	a->output = o;
+	if (id && *id)
+		snprintf(a->output_name, sizeof(a->output_name), "%s", o->wlr->name);
+	app_layout(a);
+	tile_relayout(s);
+}
+
 /* Tell the app what size and state it should have. */
 void app_layout(struct app *a) {
 	if (a->unmanaged || !a->tree) {
 		return;
 	}
 	a->floating = !a->asked_fullscreen && wants_float(a);
+	if (tile_candidate(a))
+		tile_assign_boxes(a->output);
 	if (a->type == APP_XDG && !a->xdg->base->initialized) {
 		return;
 	}
 	struct wlr_box area = {0};
 	if (a->output) {
-		area = app_area(a);
+		if (a->tiled)
+			area = a->tile_box;
+		else
+			area = app_area(a);
 		wlr_scene_node_set_position(&a->tree->node, area.x, area.y);
 		wlr_scene_rect_set_size(a->backdrop, area.width, area.height);
 	}
@@ -143,20 +208,21 @@ void app_layout(struct app *a) {
 		a->fullscreen && !a->floating);
 
 	if (a->type == APP_XDG) {
-		bool fill = !a->floating;
+		bool fill = !a->floating && !a->tiled;
 		wlr_xdg_toplevel_set_fullscreen(a->xdg, fill && a->fullscreen);
 		wlr_xdg_toplevel_set_maximized(a->xdg, fill && !a->fullscreen);
 		if (a->output) {
-			wlr_xdg_toplevel_set_bounds(a->xdg, area.width, area.height);
-			wlr_xdg_toplevel_set_size(a->xdg, fill ? area.width : 0,
-				fill ? area.height : 0);
+				wlr_xdg_toplevel_set_bounds(a->xdg, area.width, area.height);
+			wlr_xdg_toplevel_set_size(a->xdg, fill || a->tiled ? area.width : 0,
+				fill || a->tiled ? area.height : 0);
 		}
 	}
 #if ZRN_XWAYLAND
 	if (a->type == APP_X11) {
 		wlr_xwayland_surface_set_fullscreen(a->xs, !a->floating && a->fullscreen);
-		wlr_xwayland_surface_set_maximized(a->xs, !a->floating && !a->fullscreen,
-			!a->floating && !a->fullscreen);
+		wlr_xwayland_surface_set_maximized(a->xs,
+			!a->floating && !a->fullscreen && !a->tiled,
+			!a->floating && !a->fullscreen && !a->tiled);
 	}
 #endif
 	app_place(a);
@@ -169,6 +235,30 @@ void app_place(struct app *a) {
 	}
 	struct wlr_box area = app_area(a), geo = {0};
 	if (a->type == APP_XDG) {
+		geo = a->xdg->base->geometry;
+	}
+	if (a->tiled) {
+		/* The tree already sits on the tile; the content keeps its
+		 * geometry offset inside it. */
+		int x = geo.x < 0 ? 0 : geo.x, y = geo.y < 0 ? 0 : geo.y;
+		if (a->type == APP_XDG) {
+			if (x > a->tile_box.width - geo.width) x = a->tile_box.width - geo.width;
+			if (y > a->tile_box.height - geo.height) y = a->tile_box.height - geo.height;
+		}
+		wlr_scene_node_set_position(&a->content->node, x, y);
+		wlr_scene_node_set_position(&a->popups->node, x, y);
+		struct wlr_box clip = {geo.x, geo.y,
+			geo.width < a->tile_box.width ? geo.width : a->tile_box.width,
+			geo.height < a->tile_box.height ? geo.height : a->tile_box.height};
+		wlr_scene_subsurface_tree_set_clip(&a->content->node, &clip);
+#if ZRN_XWAYLAND
+		if (a->type == APP_X11)
+			xwin_configure(a, a->tile_box.x + x, a->tile_box.y + y,
+				a->tile_box.width, a->tile_box.height);
+#endif
+		return;
+	}
+	if (0) {
 		geo = a->xdg->base->geometry;
 	}
 #if ZRN_XWAYLAND
@@ -234,13 +324,23 @@ void app_mapped(struct app *a) {
 	wl_list_insert(&s->apps, &a->link);
 	struct app *p = app_parent(a);
 	if (!a->output || !a->output->in_layout) {
-		a->output = output_target(s);
+		struct output *want = NULL;
+		if (s->next_output[0]) {
+			want = output_by_name(s, s->next_output);
+			s->next_output[0] = '\0'; /* one launch only */
+		}
+		if (!want) {
+			const char *name = tile_output_for(app_id(a));
+			want = name ? output_by_name(s, name) : NULL;
+		}
+		a->output = want && want->in_layout ? want : output_target(s);
 	}
 	if (p && p->output) {
 		a->output = p->output;
 	}
 	remember_output(a);
 	app_layout(a);
+	tile_relayout(s);
 	focus_app(s, a);
 }
 
@@ -249,6 +349,7 @@ void app_unmapped(struct app *a) {
 	struct app *next = app_parent(a);
 	a->mapped = false;
 	wl_list_remove(&a->link);
+	tile_relayout(s);
 	if (s->activated == a) {
 		s->activated = NULL;
 	}
@@ -282,6 +383,14 @@ static void on_commit(struct wl_listener *l, void *data) {
 		struct app *p = app_parent(a);
 		if (!a->output) {
 			a->output = p && p->output ? p->output : output_target(a->s);
+		}
+		/* "Start on ..." from the menu: the first app to commit takes
+		 * that display, before app_mapped would have picked a default. */
+		if (a->s->next_output[0]) {
+			struct output *want = output_by_name(a->s, a->s->next_output);
+			a->s->next_output[0] = '\0';
+			if (want && want->in_layout && !p)
+				a->output = want;
 		}
 		app_layout(a);
 	} else if (a->mapped) {

@@ -67,6 +67,7 @@ static struct {
     uint32_t repeat_key;
     struct wl_callback *repeat_ask; /* the compositor has nothing older for us */
 
+    GPtrArray *secondaries; /* char*; refreshed by get_secondaries */
     struct wl_cursor_theme *cursors;
     struct wl_surface *cursor;
     uint32_t enter_serial;
@@ -772,8 +773,33 @@ static void mgr_display_changed(void *d, struct zrn_xmb_manager_v1 *m)
     }
 }
 
+static void mgr_secondary(void *d, struct zrn_xmb_manager_v1 *m, const char *name)
+{
+    (void)d, (void)m;
+    if (!C.secondaries)
+        C.secondaries = g_ptr_array_new_with_free_func(g_free);
+    g_ptr_array_add(C.secondaries, g_strdup(name));
+}
+
+static void mgr_secondaries_done(void *d, struct zrn_xmb_manager_v1 *m)
+{
+    (void)d, (void)m;
+    if (!C.secondaries)
+        C.secondaries = g_ptr_array_new_with_free_func(g_free);
+}
+
+static void mgr_tiles_changed(void *d, struct zrn_xmb_manager_v1 *m)
+{
+    (void)d, (void)m;
+    if (C.secondaries) {
+        g_ptr_array_free(C.secondaries, TRUE);
+        C.secondaries = NULL;
+    }
+}
+
 static const struct zrn_xmb_manager_v1_listener mgr_listener =
-    {mgr_toggle, mgr_state, mgr_output_info, mgr_outputs_done, mgr_display_changed};
+    {mgr_toggle, mgr_state, mgr_output_info, mgr_outputs_done,
+     mgr_secondary, mgr_secondaries_done, mgr_tiles_changed, mgr_display_changed};
 
 static void close_active(void)
 {
@@ -802,7 +828,7 @@ static void reg_global(void *d, struct wl_registry *r, uint32_t name, const char
         C.shell_version = MIN(v, 4);
         C.shell = wl_registry_bind(r, name, &zwlr_layer_shell_v1_interface, C.shell_version);
     } else if (!strcmp(iface, zrn_xmb_manager_v1_interface.name)) {
-        C.manager = wl_registry_bind(r, name, &zrn_xmb_manager_v1_interface, MIN(v, 2));
+        C.manager = wl_registry_bind(r, name, &zrn_xmb_manager_v1_interface, MIN(v, 3));
         C.manager_name = name;
         app.have_manager = true;
         zrn_xmb_manager_v1_add_listener(C.manager, &mgr_listener, NULL);
@@ -999,6 +1025,34 @@ void display_query(DisplayDone done, void *user)
     C.disp_done = done;
     C.disp_user = user;
     zrn_xmb_manager_v1_get_outputs(C.manager);
+}
+
+/* tile_secondaries: ask once, then serve the cache. The options
+ * panels that call this build synchronously, so a cache miss just
+ * returns what is there (possibly empty) and the next open sees it. */
+GPtrArray *tile_secondaries(void)
+{
+    if (C.manager && !C.secondaries)
+        zrn_xmb_manager_v1_get_secondaries(C.manager);
+    return C.secondaries;
+}
+
+void tile_next(const char *name)
+{
+    if (C.manager && name && *name)
+        zrn_xmb_manager_v1_tile_next(C.manager, name);
+}
+
+void tile_assign(const char *name, const char *app_id, int assign)
+{
+    if (C.manager && name && *name && app_id && *app_id)
+        zrn_xmb_manager_v1_tile_assign(C.manager, name, app_id, (uint32_t)assign);
+}
+
+void tile_move_active(const char *name)
+{
+    if (C.manager && name && *name)
+        zrn_xmb_manager_v1_tile_move_active(C.manager, name);
 }
 
 void display_set(const char *name, const char *mode, int rotation, int primary)

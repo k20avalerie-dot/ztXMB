@@ -1,5 +1,6 @@
 #include "running.h"
 #include "util.h"
+#include "wl.h"
 #include <string.h>
 
 static void do_quit(const char *arg, int n)
@@ -22,6 +23,32 @@ static void act_return(Item *it)
     app_set_mode(MODE_HIDDEN);
 }
 
+static void opt_close(const char *arg, int n)
+{
+    (void)arg, (void)n;
+    do_quit(NULL, 0);
+}
+
+static void opt_move(const char *arg, int n)
+{
+    GPtrArray *secs = tile_secondaries();
+    if (secs && (unsigned)n < secs->len)
+        tile_move_active(secs->pdata[n]);
+}
+
+static void running_options(Item *it)
+{
+    (void)it;
+    panel_add("Close", false, opt_close, NULL, 0);
+    GPtrArray *secs = tile_secondaries();
+    if (secs)
+        for (unsigned i = 0; i < secs->len; i++) {
+            char *label = g_strdup_printf("Move to %s", (const char *)secs->pdata[i]);
+            panel_add(label, false, opt_move, NULL, (int)i);
+            g_free(label);
+        }
+}
+
 void running_add_items(Level *l)
 {
     if (!app.running)
@@ -30,6 +57,7 @@ void running_add_items(Level *l)
                        : app.app_id && *app.app_id ? app.app_id : "Application";
     Item *it = ui_item(l, "running", name, "Return to the running software");
     it->activate = act_return;
+    it->options = running_options;
     if (app.app_id && *app.app_id)
         item_icon(it, IMG_THEME, app.app_id, "app");
     else

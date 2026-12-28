@@ -245,7 +245,21 @@ static void on_state(void *d, struct zrn_xmb_manager_v1 *m, uint32_t n, const ch
 		const char *title) {
 	printf("app_state %u '%s' '%.40s' %zu\n", n, id, title, strlen(title));
 }
-static const struct zrn_xmb_manager_v1_listener zrn_l = {on_toggle, on_state};
+NOP(zrn_info, struct zrn_xmb_manager_v1 *m, const char *a, const char *b, const char *cc,
+	int32_t dd, int32_t ee, int32_t ff, uint32_t gg, const char *h, uint32_t ii)
+NOP(zrn_done, struct zrn_xmb_manager_v1 *m)
+static void on_secondary(void *d, struct zrn_xmb_manager_v1 *m, const char *n) {
+	(void)d, (void)m; printf("secondary_info %s\n", n);
+}
+NOP(zrn_secondaries_done, struct zrn_xmb_manager_v1 *m)
+static void on_tiles(void *d, struct zrn_xmb_manager_v1 *m) { (void)d, (void)m; puts("tiles_changed"); }
+NOP(zrn_display_changed, struct zrn_xmb_manager_v1 *m)
+/* Order follows the generated header: menu_toggle, app_state,
+ * output_info, outputs_done, secondary_info, secondaries_done,
+ * tiles_changed, display_changed. */
+static const struct zrn_xmb_manager_v1_listener zrn_l =
+	{on_toggle, on_state, zrn_info, zrn_done, on_secondary,
+	 zrn_secondaries_done, on_tiles, zrn_display_changed};
 
 /* --- outputs and registry --- */
 NOP(o_geo, struct wl_output *o, int32_t a, int32_t b, int32_t c, int32_t e, int32_t f,
@@ -276,7 +290,7 @@ static void on_global(void *d, struct wl_registry *r, uint32_t id, const char *i
 	BIND(vp_mgr, zwlr_virtual_pointer_manager_v1_interface, 2)
 	BIND(constraints, zwp_pointer_constraints_v1_interface, 1)
 	BIND(deco_mgr, zxdg_decoration_manager_v1_interface, 1)
-	BIND(zrn, zrn_xmb_manager_v1_interface, 1)
+	BIND(zrn, zrn_xmb_manager_v1_interface, 3)
 	BIND(seat, wl_seat_interface, 5)
 	if (!strcmp(i, "wl_output")) {
 		for (int n = 0; n < 16; n++) {
@@ -535,10 +549,25 @@ static void run(char *line) {
 	} else if (!strcmp(c, "shot")) { /* shot PATH OUTPUT [WITH_CURSOR] */
 		sscanf(line, "%*s %*s %255s %d", b, &v[0]);
 		screenshot(a, b, v[0]);
-	} else if (!strcmp(c, "zrn")) {
+	} else	if (!strcmp(c, "zrn")) {
 		if (!strcmp(a, "close_active")) zrn_xmb_manager_v1_close_active(zrn);
 		if (!strcmp(a, "focus_app")) zrn_xmb_manager_v1_focus_app(zrn);
 		if (!strcmp(a, "quit_session")) zrn_xmb_manager_v1_quit_session(zrn);
+		if (!strcmp(a, "get_secondaries")) zrn_xmb_manager_v1_get_secondaries(zrn);
+		if (!strcmp(a, "tile_next")) {
+			sscanf(line, "%*s %*s %255s", b);
+			if (b[0]) zrn_xmb_manager_v1_tile_next(zrn, b);
+		}
+		if (!strcmp(a, "tile_assign")) {
+			char c2[256] = ""; int n = 0;
+			sscanf(line, "%*s %*s %255s %255s %d", b, c2, &n);
+			if (b[0] && c2[0])
+				zrn_xmb_manager_v1_tile_assign(zrn, b, c2, (uint32_t)n);
+		}
+		if (!strcmp(a, "tile_move_active")) {
+			sscanf(line, "%*s %*s %255s", b);
+			if (b[0]) zrn_xmb_manager_v1_tile_move_active(zrn, b);
+		}
 	} else if (!strcmp(c, "sync")) { /* prints the token when all is processed */
 		wl_display_roundtrip(dpy);
 		wl_display_roundtrip(dpy);

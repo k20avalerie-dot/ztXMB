@@ -6,6 +6,7 @@
 
 #include "display.h"
 #include "server.h"
+#include "tile.h"
 #include "zrn-xmb-v1-protocol.h"
 
 #define BACKOFF_MIN_MS 250
@@ -136,6 +137,64 @@ static void handle_set_display(struct wl_client *c, struct wl_resource *r,
 	}
 }
 
+static void send_tiles_changed(struct server *s) {
+	struct wl_resource *res;
+	wl_resource_for_each(res, &s->shell_resources)
+		zrn_xmb_manager_v1_send_tiles_changed(res);
+}
+
+static void handle_get_secondaries(struct wl_client *c, struct wl_resource *r) {
+	(void)c;
+	struct server *s = wl_resource_get_user_data(r);
+	struct output *o;
+	wl_list_for_each(o, &s->outputs, link)
+		if (o->in_layout && !output_is_primary(s, o))
+			zrn_xmb_manager_v1_send_secondary_info(r, o->wlr->name);
+	zrn_xmb_manager_v1_send_secondaries_done(r);
+}
+
+static void handle_tile_next(struct wl_client *c, struct wl_resource *r,
+		const char *name) {
+	(void)c, (void)r;
+	struct server *s = wl_resource_get_user_data(r);
+	struct output *o = output_by_name(s, name);
+	if (o && o->in_layout)
+		snprintf(s->next_output, sizeof(s->next_output), "%s", name);
+}
+
+static void handle_tile_assign(struct wl_client *c, struct wl_resource *r,
+		const char *name, const char *aid, uint32_t assign) {
+	(void)c;
+	struct server *s = wl_resource_get_user_data(r);
+	if (!output_by_name(s, name) || !aid || !*aid)
+		return;
+	if (assign == 1 || assign == 2)
+		tile_assign(name, aid, assign == 1);
+	if (assign == 1) {
+		struct app *a;
+		wl_list_for_each(a, &s->all_apps, all_link)
+			if (a->mapped && !a->unmanaged && !strcmp(app_id(a), aid) &&
+					(!a->output || strcmp(a->output->wlr->name, name))) {
+				struct output *o = output_by_name(s, name);
+				if (o)
+					tile_move_app(s, a, o);
+				break;
+			}
+	}
+	send_tiles_changed(s);
+}
+
+static void handle_tile_move_active(struct wl_client *c, struct wl_resource *r,
+		const char *name) {
+	(void)c;
+	struct server *s = wl_resource_get_user_data(r);
+	struct output *o = output_by_name(s, name);
+	if (!o || !o->in_layout || !s->active)
+		return;
+	tile_move_app(s, s->active, o);
+	send_tiles_changed(s);
+}
+
 static const struct zrn_xmb_manager_v1_interface impl = {
 	.destroy = handle_destroy,
 	.close_active = handle_close_active,
@@ -143,6 +202,10 @@ static const struct zrn_xmb_manager_v1_interface impl = {
 	.quit_session = handle_quit,
 	.get_outputs = handle_get_outputs,
 	.set_display = handle_set_display,
+	.get_secondaries = handle_get_secondaries,
+	.tile_next = handle_tile_next,
+	.tile_assign = handle_tile_assign,
+	.tile_move_active = handle_tile_move_active,
 };
 
 static void on_resource_destroy(struct wl_resource *r) {
@@ -213,7 +276,7 @@ void shell_init(struct server *s) {
 	s->sent_title = strdup("");
 	s->shell_timer = wl_event_loop_add_timer(s->loop, on_restart, s);
 	s->shell_global = wl_global_create(s->display,
-		&zrn_xmb_manager_v1_interface, 2, s, on_bind);
+		&zrn_xmb_manager_v1_interface, 3, s, on_bind);
 }
 
 void shell_finish(struct server *s) {

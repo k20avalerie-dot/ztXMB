@@ -6,7 +6,7 @@
     session. Private to zrn-xmb; both sides are always built together.
   </description>
 
-  <interface name="zrn_xmb_manager_v1" version="2">
+  <interface name="zrn_xmb_manager_v1" version="3">
     <description summary="menu shell control">
       The "active app" is the toplevel that has, or last had, keyboard focus.
 
@@ -61,6 +61,44 @@
       <arg name="primary" type="uint" summary="1 set primary, 2 clear primary, 0 otherwise"/>
     </request>
 
+    <request name="get_secondaries">
+      <description summary="ask for the displays that tile, i.e. not the primary">
+        The compositor replies with one secondary_info event per in-layout
+        display that is not the primary, then secondaries_done. With only
+        one display, there are none.
+      </description>
+    </request>
+
+    <request name="tile_next">
+      <description summary="start the next app on this display">
+        The next app that maps goes to this display instead of the
+        primary. Used by the menu's "Start on ..." entries. One launch
+        only; the choice is not stored.
+      </description>
+      <arg name="name" type="string" summary="connector name, e.g. HDMI-A-1"/>
+    </request>
+
+    <request name="tile_assign">
+      <description summary="pin or unpin an app to a display">
+        assign is 1 to pin the app (by app id) to this display, 2 to
+        unpin it. Pinned apps are remembered in tiles.conf and moved
+        to this display when they next map. The move is applied at
+        once to a mapped app with this id. 0 leaves the assignment
+        alone (only the move below applies).
+      </description>
+      <arg name="name" type="string" summary="connector name, e.g. HDMI-A-1"/>
+      <arg name="app_id" type="string" summary="app id of the app"/>
+      <arg name="assign" type="uint" summary="1 pin, 2 unpin, 0 leave"/>
+    </request>
+
+    <request name="tile_move_active">
+      <description summary="move the active app to a display, now">
+        Moves the active app to this display at once and pins it there
+        (tiles.conf). Does nothing when no app is active.
+      </description>
+      <arg name="name" type="string" summary="connector name, e.g. HDMI-A-1"/>
+    </request>
+
     <event name="menu_toggle">
       <description summary="the user asked for the menu">
         Super was pressed and released alone, or the gamepad Guide button was
@@ -96,6 +134,22 @@
 
     <event name="outputs_done">
       <description summary="no more output_info events follow"/>
+    </event>
+
+    <event name="secondary_info">
+      <description summary="one secondary display, from get_secondaries"/>
+      <arg name="name" type="string" summary="connector name"/>
+    </event>
+
+    <event name="secondaries_done">
+      <description summary="no more secondary_info events follow"/>
+    </event>
+
+    <event name="tiles_changed">
+      <description summary="a tiling assignment changed">
+        Sent after tile_assign or tile_move_active. The shell re-asks
+        for the secondaries.
+      </description>
     </event>
 
     <event name="display_changed">
