@@ -158,9 +158,13 @@ const char *tile_output_for(const char *app_id) {
 	return NULL;
 }
 
-/* Split area into n boxes, in reading order: 1 fills, 2 side by side,
- * 3-4 a 2x2 grid (the third app takes the second row's first cell),
- * 5-9 a 3x3, and so on. TILE_GAP at the edges and between boxes. */
+/* Split area into n boxes, in reading order, filling the whole area:
+ * 1 fills it, 2 sit side by side, 3 is one across the top and two
+ * below, 4 are quarters, then rows of ceil(sqrt(n)) apps each (the
+ * extra apps go in the last rows, so no row is ever short). Each
+ * row is divided equally across the full width and each row gets an
+ * equal share of the height, so no space is left unused. TILE_GAP
+ * at the edges and between boxes. */
 int tile_compute(const struct wlr_box *area, int n, struct wlr_box *out) {
 	if (!area || !out || n <= 0 || area->width <= 0 || area->height <= 0)
 		return 0;
@@ -173,16 +177,21 @@ int tile_compute(const struct wlr_box *area, int n, struct wlr_box *out) {
 	int cols = 1;
 	while (cols * cols < n) cols++;
 	int rows = (n + cols - 1) / cols;
-	int cw = (w - gap * (cols - 1)) / cols;
-	int rem_w = w - gap * (cols - 1) - cw * cols;
 	int rh = (h - gap * (rows - 1)) / rows;
 	int rem_h = h - gap * (rows - 1) - rh * rows;
-	for (int i = 0; i < n; i++) {
-		int col = i % cols, row = i / cols;
-		out[i] = (struct wlr_box){x0 + col * (cw + gap) + (col == cols - 1 ? rem_w : 0),
-			y0 + row * (rh + gap) + (row == rows - 1 ? rem_h : 0),
-			cw + (col == cols - 1 ? rem_w : 0),
-			rh + (row == rows - 1 ? rem_h : 0)};
+	int idx = 0;
+	for (int row = 0; row < rows; row++) {
+		/* Last rows take the extra apps, so 3 is 1 over 2. */
+		int in_row = n / rows + (row >= rows - (n % rows) && n % rows ? 1 : 0);
+		int cw = (w - gap * (in_row - 1)) / in_row;
+		int rem_w = w - gap * (in_row - 1) - cw * in_row;
+		for (int col = 0; col < in_row; col++) {
+			out[idx++] = (struct wlr_box){
+				x0 + col * (cw + gap),
+				y0 + row * (rh + gap),
+				cw + (col == in_row - 1 ? rem_w : 0),
+				rh + (row == rows - 1 ? rem_h : 0)};
+		}
 	}
-	return n;
+	return idx;
 }

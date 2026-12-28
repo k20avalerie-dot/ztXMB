@@ -119,19 +119,28 @@ showing only the wallpaper (see `tiles.conf` below).
 
 ### tiles.conf
 `$XDG_CONFIG_HOME/zrn-xmb/tiles.conf`, written only from the menu.
-Tiling is secondary-only: the primary keeps one app at a time, and
-on any other display normal apps tile by default -- one fills the
-display, two sit side by side, more split into a grid. Fullscreen apps
-and dialogs never tile. The menu's Triangle (options) panel on an app
-or game offers "Start on <display>" (the next app to map goes there,
-once, nothing stored) and, on the running app, "Move to <display>"
-and "Close". A move pins the app by app id:
+Tiling is secondary by default: the primary keeps one app at a
+time, and on any other display normal apps tile by default -- one
+fills the display, two sit side by side, three is one across the top
+and two below, four are quarters, then rows of ceil(sqrt(n)) apps
+(each row fills the width, so no space is left unused). Fullscreen
+apps and dialogs never tile. The primary only tiles for an app the
+user explicitly moved there. The menu's Triangle (options) panel on
+an app or game offers "Start on <display>" (the next app to map goes
+there, once, nothing stored) and, on the running app, "Move to
+<display>", "Move to primary", the "Size:" choices for a lone tiled
+app, and "Close". A move to a secondary pins the app by app id:
 
     HDMI-A-1.assign = firefox
 
-Pinned apps come back on that display. The protocol is v3; see
-`protocol/zrn-xmb-v1.xml` (`get_secondaries`, `tile_next`,
-`tile_assign`, `tile_move_active`).
+Pinned apps come back on that display. The protocol is v4; see
+`protocol/zrn-xmb-v1.xml` (`get_secondaries`, `get_primary`,
+`tile_next`, `tile_assign`, `tile_move_active`, `tile_resize_active`).
+
+Placement decisions are logged to
+`$XDG_STATE_HOME/zrn-xmb/zrn-xmb.log` (falling back to
+`~/.local/state/zrn-xmb/zrn-xmb.log`): first commits, tile boxes,
+moves and resizes.
 The built-in entry's order: that size within 1 Hz;
 a listed mode within 8 pixels (drivers write 1366 as 1360 or 1368); a custom
 mode, if there was none of these; that size at another rate; `fallback`; the

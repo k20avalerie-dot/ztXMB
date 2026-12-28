@@ -203,6 +203,9 @@ struct app {
 	bool floating;      /* dialog or fixed-size window: centred */
 	bool tiled;         /* gets tile_box from its output's tiling */
 	struct wlr_box tile_box; /* layout coords, valid when tiled */
+	bool output_is_pinned; /* output was chosen by next_output or a pin */
+	bool tile_explicit;  /* user explicitly put it on the primary: tile there */
+	double solo_frac;    /* lone tiled app: width share (1 = full) */
 	struct wlr_xdg_toplevel_decoration_v1 *deco;
 
 	struct wl_listener map, unmap, commit, destroy, new_popup;

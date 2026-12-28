@@ -10,17 +10,21 @@
 #include "display.h"
 #include "server.h"
 
-/* Where new windows go. */
+/* Where new windows go by default: the primary, not the display
+ * the pointer or focus happens to be on. Apps that belong elsewhere
+ * are sent there by tile_output_for / next_output before this is
+ * consulted, so launching from the menu always opens on the main
+ * display unless the app is pinned or was started there on purpose. */
 struct output *output_target(struct server *s) {
-	if (s->focused_output && s->focused_output->in_layout) {
-		return s->focused_output;
-	}
 	struct output *o;
-	wl_list_for_each(o, &s->outputs, link) {
-		if (o->in_layout) {
-			return o;
-		}
+	if (display_primary()) {
+		wl_list_for_each(o, &s->outputs, link)
+			if (o->in_layout && !strcmp(o->wlr->name, display_primary()))
+				return o;
 	}
+	wl_list_for_each(o, &s->outputs, link)
+		if (o->in_layout)
+			return o;
 	return NULL;
 }
 

@@ -253,13 +253,15 @@ static void on_secondary(void *d, struct zrn_xmb_manager_v1 *m, const char *n) {
 }
 NOP(zrn_secondaries_done, struct zrn_xmb_manager_v1 *m)
 static void on_tiles(void *d, struct zrn_xmb_manager_v1 *m) { (void)d, (void)m; puts("tiles_changed"); }
+NOP(zrn_primary_info, struct zrn_xmb_manager_v1 *m, const char *n)
 NOP(zrn_display_changed, struct zrn_xmb_manager_v1 *m)
 /* Order follows the generated header: menu_toggle, app_state,
  * output_info, outputs_done, secondary_info, secondaries_done,
- * tiles_changed, display_changed. */
+ * tiles_changed, primary_info, display_changed. */
 static const struct zrn_xmb_manager_v1_listener zrn_l =
 	{on_toggle, on_state, zrn_info, zrn_done, on_secondary,
-	 zrn_secondaries_done, on_tiles, zrn_display_changed};
+	 zrn_secondaries_done, on_tiles, zrn_primary_info,
+	 zrn_display_changed};
 
 /* --- outputs and registry --- */
 NOP(o_geo, struct wl_output *o, int32_t a, int32_t b, int32_t c, int32_t e, int32_t f,

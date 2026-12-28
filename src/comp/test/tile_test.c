@@ -21,8 +21,21 @@ static void test_compute(void) {
 	CHECK(n == 2 && out[0].height == out[1].height &&
 		out[0].x + out[0].width + TILE_GAP == out[1].x &&
 		out[0].width == out[1].width);
-	/* Three and four: a 2x2 grid, no overlaps, inside the area. */
-	for (n = 3; n <= 4; n++) {
+	/* Three: one across the top, two below. Four: quarters. */
+	CHECK(tile_compute(&area, 3, out) == 3);
+	CHECK(out[0].x == TILE_GAP && out[0].y == TILE_GAP);
+	CHECK(out[0].width == 1920 - 2 * TILE_GAP);
+	CHECK(out[0].y + out[0].height + TILE_GAP == out[1].y);
+	CHECK(out[1].x == TILE_GAP && out[1].width == out[2].width &&
+	      out[1].y == out[2].y && out[1].height == out[2].height);
+	CHECK(out[1].x + out[1].width + TILE_GAP == out[2].x);
+	CHECK(tile_compute(&area, 4, out) == 4);
+	CHECK(out[0].width == out[1].width && out[0].height == out[2].height &&
+	      out[0].x + out[0].width + TILE_GAP == out[1].x &&
+	      out[0].y + out[0].height + TILE_GAP == out[2].y);
+	/* No overlaps and inside the area for 3-9, and every row spans
+	 * the full width, so no space is left unused. */
+	for (n = 3; n <= 9; n++) {
 		CHECK(tile_compute(&area, n, out) == n);
 		for (int i = 0; i < n; i++) {
 			CHECK(out[i].x >= TILE_GAP && out[i].y >= TILE_GAP);

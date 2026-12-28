@@ -68,6 +68,7 @@ static struct {
     struct wl_callback *repeat_ask; /* the compositor has nothing older for us */
 
     GPtrArray *secondaries; /* char*; refreshed by get_secondaries */
+    char *primary;          /* cached from get_primary */
     struct wl_cursor_theme *cursors;
     struct wl_surface *cursor;
     uint32_t enter_serial;
@@ -788,6 +789,13 @@ static void mgr_secondaries_done(void *d, struct zrn_xmb_manager_v1 *m)
         C.secondaries = g_ptr_array_new_with_free_func(g_free);
 }
 
+static void mgr_primary_info(void *d, struct zrn_xmb_manager_v1 *m, const char *name)
+{
+    (void)d, (void)m;
+    g_free(C.primary);
+    C.primary = g_strdup(name);
+}
+
 static void mgr_tiles_changed(void *d, struct zrn_xmb_manager_v1 *m)
 {
     (void)d, (void)m;
@@ -799,7 +807,8 @@ static void mgr_tiles_changed(void *d, struct zrn_xmb_manager_v1 *m)
 
 static const struct zrn_xmb_manager_v1_listener mgr_listener =
     {mgr_toggle, mgr_state, mgr_output_info, mgr_outputs_done,
-     mgr_secondary, mgr_secondaries_done, mgr_tiles_changed, mgr_display_changed};
+     mgr_secondary, mgr_secondaries_done, mgr_tiles_changed,
+     mgr_primary_info, mgr_display_changed};
 
 static void close_active(void)
 {
@@ -828,7 +837,7 @@ static void reg_global(void *d, struct wl_registry *r, uint32_t name, const char
         C.shell_version = MIN(v, 4);
         C.shell = wl_registry_bind(r, name, &zwlr_layer_shell_v1_interface, C.shell_version);
     } else if (!strcmp(iface, zrn_xmb_manager_v1_interface.name)) {
-        C.manager = wl_registry_bind(r, name, &zrn_xmb_manager_v1_interface, MIN(v, 3));
+        C.manager = wl_registry_bind(r, name, &zrn_xmb_manager_v1_interface, MIN(v, 4));
         C.manager_name = name;
         app.have_manager = true;
         zrn_xmb_manager_v1_add_listener(C.manager, &mgr_listener, NULL);
@@ -1053,6 +1062,21 @@ void tile_move_active(const char *name)
 {
     if (C.manager && name && *name)
         zrn_xmb_manager_v1_tile_move_active(C.manager, name);
+}
+
+/* Cached primary display name, or NULL until the compositor answers. */
+const char *tile_primary(void)
+{
+    if (C.manager && !C.primary)
+        zrn_xmb_manager_v1_get_primary(C.manager);
+    return C.primary;
+}
+
+/* Resize the active lone tiled app: 0 full, 1 half, 2 two-thirds, 3 third. */
+void tile_resize_active(int mode)
+{
+    if (C.manager)
+        zrn_xmb_manager_v1_tile_resize_active(C.manager, (uint32_t)mode);
 }
 
 void display_set(const char *name, const char *mode, int rotation, int primary)

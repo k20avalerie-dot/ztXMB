@@ -31,4 +31,6 @@ void tile_next(const char *name); /* the next app started goes here */
 /* Pin (assign=1) or unpin (assign=2) an app id to a display. */
 void tile_assign(const char *name, const char *app_id, int assign);
 void tile_move_active(const char *name);
+const char *tile_primary(void);   /* cached primary connector name */
+void tile_resize_active(int mode); /* 0 full, 1 half, 2 two-thirds, 3 third */
 #endif

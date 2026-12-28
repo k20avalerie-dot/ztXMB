@@ -8,6 +8,7 @@
 #include <string.h>
 #include <wlr/types/wlr_xdg_activation_v1.h>
 
+#include "log.h"
 #include "server.h"
 
 struct wlr_surface *app_surface(struct app *a) {
@@ -124,10 +125,14 @@ static bool wants_float(struct app *a) {
 		st->min_width == st->max_width && st->min_height == st->max_height);
 }
 
-/* Tiling is for secondary displays only. A dialog or a fixed-size
- * window (wants_float) and a fullscreen app keep their own placement. */
+/* Tiling is for secondary displays by default. The primary only
+ * tiles when the user explicitly put the app there (tile_explicit,
+ * set by Move to primary); ordinary launches stay one-at-a-time.
+ * A dialog or a fixed-size window (wants_float) and a fullscreen app
+ * keep their own placement. */
 static bool tile_candidate(struct app *a) {
-	return a->output && !output_is_primary(a->s, a->output) &&
+	return a->output && (!output_is_primary(a->s, a->output) ||
+			a->tile_explicit) &&
 		!a->unmanaged && !a->fullscreen && !wants_float(a);
 }
 
@@ -147,18 +152,37 @@ static void tile_assign_boxes(struct output *o) {
 			a->tiled = false;
 		}
 	}
-	if (n) {
+	if (n == 1 && list[0]->solo_frac < 1.0) {
+		/* A lone tiled app may be sized by hand from the menu; the
+		 * fraction only applies while it is alone on the display. */
+		int gap = TILE_GAP;
+		int w = o->usable.width - 2 * gap, h = o->usable.height - 2 * gap;
+		if (w > 0 && h > 0) {
+			list[0]->tile_box = (struct wlr_box){o->usable.x + gap,
+				o->usable.y + gap,
+				(int)(w * list[0]->solo_frac), h};
+		}
+	} else if (n) {
 		struct wlr_box boxes[32];
 		tile_compute(&o->usable, n, boxes);
 		for (int i = 0; i < n; i++)
 			list[i]->tile_box = boxes[i];
+	}
+	if (n) {
+		log_line("tile %s: %d app(s)", o->wlr->name, n);
+		for (int i = 0; i < n; i++) {
+			const char *id = app_id(list[i]);
+			log_line("  %s -> %dx%d at %d,%d solo=%.3f", id && *id ? id : "(no app id)",
+				list[i]->tile_box.width, list[i]->tile_box.height,
+				list[i]->tile_box.x, list[i]->tile_box.y, list[i]->solo_frac);
+		}
 	}
 }
 
 void tile_relayout(struct server *s) {
 	struct output *o;
 	wl_list_for_each(o, &s->outputs, link) {
-		if (o->in_layout && !output_is_primary(s, o)) {
+		if (o->in_layout) {
 			struct app *a;
 			wl_list_for_each(a, &s->all_apps, all_link) {
 				if (a->output == o && a->mapped && !a->unmanaged)
@@ -175,8 +199,17 @@ void tile_move_app(struct server *s, struct app *a, struct output *o) {
 	if (id && *id) {
 		if (a->output_name[0] && strcmp(a->output_name, o->wlr->name))
 			tile_assign(a->output_name, id, false);
-		tile_assign(o->wlr->name, id, true);
+		/* Moving back to the primary unpins; pinning to the primary
+		 * would send every future launch there by accident. */
+		if (!output_is_primary(s, o))
+			tile_assign(o->wlr->name, id, true);
 	}
+	/* Explicit input: this app was put here on purpose, so it tiles
+	 * even on the primary. Moving it to a secondary clears that. */
+	a->tile_explicit = output_is_primary(s, o);
+	log_line("move %s -> %s (primary=%d explicit=%d)",
+		id && *id ? id : "(no app id)", o->wlr->name,
+		output_is_primary(s, o), a->tile_explicit);
 	a->output = o;
 	if (id && *id)
 		snprintf(a->output_name, sizeof(a->output_name), "%s", o->wlr->name);
@@ -333,6 +366,8 @@ void app_mapped(struct app *a) {
 			const char *name = tile_output_for(app_id(a));
 			want = name ? output_by_name(s, name) : NULL;
 		}
+		if (want && want->in_layout)
+			a->output_is_pinned = true;
 		a->output = want && want->in_layout ? want : output_target(s);
 	}
 	if (p && p->output) {
@@ -385,13 +420,29 @@ static void on_commit(struct wl_listener *l, void *data) {
 			a->output = p && p->output ? p->output : output_target(a->s);
 		}
 		/* "Start on ..." from the menu: the first app to commit takes
-		 * that display, before app_mapped would have picked a default. */
+		 * that display, before app_mapped would have picked a default.
+		 * A pinned app (tiles.conf) goes to its display the same way;
+		 * output_target() is only the fallback. */
 		if (a->s->next_output[0]) {
 			struct output *want = output_by_name(a->s, a->s->next_output);
 			a->s->next_output[0] = '\0';
-			if (want && want->in_layout && !p)
+			if (want && want->in_layout && !p) {
 				a->output = want;
+				a->output_is_pinned = true;
+			}
+		} else if (!p && a->output) {
+			const char *name = tile_output_for(app_id(a));
+			struct output *want = name ? output_by_name(a->s, name) : NULL;
+			if (want && want->in_layout) {
+				a->output = want;
+				a->output_is_pinned = true;
+				a->tile_explicit = output_is_primary(a->s, want);
+			}
 		}
+		log_line("first commit %s -> %s (pinned=%d explicit=%d fullscreen=%d)",
+			app_id(a) && *app_id(a) ? app_id(a) : "(no app id)",
+			a->output ? a->output->wlr->name : "(none)",
+			a->output_is_pinned, a->tile_explicit, a->fullscreen);
 		app_layout(a);
 	} else if (a->mapped) {
 		app_place(a);
@@ -485,6 +536,7 @@ static void on_new_toplevel(struct wl_listener *l, void *data) {
 		a->s = s;
 		a->type = APP_XDG;
 		a->xdg = t;
+		a->solo_frac = 1.0;
 	}
 	if (!a || !app_create_tree(a, s->apps_tree)) {
 		free(a);

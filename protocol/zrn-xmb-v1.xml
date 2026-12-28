@@ -6,7 +6,7 @@
     session. Private to zrn-xmb; both sides are always built together.
   </description>
 
-  <interface name="zrn_xmb_manager_v1" version="3">
+  <interface name="zrn_xmb_manager_v1" version="4">
     <description summary="menu shell control">
       The "active app" is the toplevel that has, or last had, keyboard focus.
 
@@ -91,12 +91,30 @@
       <arg name="assign" type="uint" summary="1 pin, 2 unpin, 0 leave"/>
     </request>
 
+    <request name="get_primary">
+      <description summary="ask for the primary display">
+        The compositor replies with one primary_info event, or none
+        when no display is in layout.
+      </description>
+    </request>
+
     <request name="tile_move_active">
       <description summary="move the active app to a display, now">
         Moves the active app to this display at once and pins it there
-        (tiles.conf). Does nothing when no app is active.
+        (tiles.conf). Moving it to the primary unpins it and marks it
+        as explicitly placed, so it tiles there. Does nothing when
+        no app is active.
       </description>
       <arg name="name" type="string" summary="connector name, e.g. HDMI-A-1"/>
+    </request>
+
+    <request name="tile_resize_active">
+      <description summary="resize the active tiled app while it is alone">
+        mode: 0 full width, 1 half, 2 two-thirds, 3 one-third. Only
+        applies to a lone tiled app; with more than one app on the
+        display the tiling layout wins. Session only, not stored.
+      </description>
+      <arg name="mode" type="uint"/>
     </request>
 
     <event name="menu_toggle">
@@ -150,6 +168,11 @@
         Sent after tile_assign or tile_move_active. The shell re-asks
         for the secondaries.
       </description>
+    </event>
+
+    <event name="primary_info">
+      <description summary="the primary display, from get_primary"/>
+      <arg name="name" type="string" summary="connector name"/>
     </event>
 
     <event name="display_changed">

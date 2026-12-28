@@ -5,6 +5,7 @@
 #include <sys/wait.h>
 
 #include "display.h"
+#include "log.h"
 #include "server.h"
 #include "tile.h"
 #include "zrn-xmb-v1-protocol.h"
@@ -184,6 +185,35 @@ static void handle_tile_assign(struct wl_client *c, struct wl_resource *r,
 	send_tiles_changed(s);
 }
 
+static void handle_get_primary(struct wl_client *c, struct wl_resource *r) {
+	(void)c;
+	struct server *s = wl_resource_get_user_data(r);
+	struct output *o;
+	wl_list_for_each(o, &s->outputs, link)
+		if (o->in_layout && output_is_primary(s, o)) {
+			zrn_xmb_manager_v1_send_primary_info(r, o->wlr->name);
+			break;
+		}
+}
+
+static void handle_tile_resize_active(struct wl_client *c, struct wl_resource *r,
+		uint32_t mode) {
+	(void)c, (void)r;
+	struct server *s = wl_resource_get_user_data(r);
+	struct app *a = s->active;
+	if (!a || !a->output || a->unmanaged || a->fullscreen ||
+			(output_is_primary(s, a->output) && !a->tile_explicit))
+		return;
+	log_line("resize %s mode=%u (was solo=%.3f)", app_id(a) && *app_id(a) ? app_id(a) : "(no app id)", mode, a->solo_frac);
+	switch (mode) {
+	case 1: a->solo_frac = 0.5; break;
+	case 2: a->solo_frac = 2.0 / 3.0; break;
+	case 3: a->solo_frac = 1.0 / 3.0; break;
+	default: a->solo_frac = 1.0; break;
+	}
+	app_layout(a);
+}
+
 static void handle_tile_move_active(struct wl_client *c, struct wl_resource *r,
 		const char *name) {
 	(void)c;
@@ -203,9 +233,11 @@ static const struct zrn_xmb_manager_v1_interface impl = {
 	.get_outputs = handle_get_outputs,
 	.set_display = handle_set_display,
 	.get_secondaries = handle_get_secondaries,
+	.get_primary = handle_get_primary,
 	.tile_next = handle_tile_next,
 	.tile_assign = handle_tile_assign,
 	.tile_move_active = handle_tile_move_active,
+	.tile_resize_active = handle_tile_resize_active,
 };
 
 static void on_resource_destroy(struct wl_resource *r) {
@@ -276,7 +308,7 @@ void shell_init(struct server *s) {
 	s->sent_title = strdup("");
 	s->shell_timer = wl_event_loop_add_timer(s->loop, on_restart, s);
 	s->shell_global = wl_global_create(s->display,
-		&zrn_xmb_manager_v1_interface, 3, s, on_bind);
+		&zrn_xmb_manager_v1_interface, 4, s, on_bind);
 }
 
 void shell_finish(struct server *s) {
