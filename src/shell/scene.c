@@ -185,6 +185,15 @@ void app_state_changed(unsigned running, const char *id, const char *title, cons
         const char *primary = tile_primary();
         if (wanted && (!output || !*output || !primary || !strcmp(output, primary)))
             app_set_mode(MODE_HIDDEN);
+    } else if (running && before && strcmp(output ? output : "", app.active_output ? app.active_output : "")) {
+        /* The active app moved displays: re-evaluate, even with the
+         * same app count, so moving to a secondary un-blacks the
+         * primary and moving to the primary hides the menu again. */
+        const char *primary = tile_primary();
+        if (!output || !*output || !primary || !strcmp(output, primary))
+            app_set_mode(MODE_HIDDEN);
+        else if (app.mode == MODE_HIDDEN)
+            app_set_mode(MODE_HOME);
     } else if (!running && before) {
         app_set_mode(MODE_HOME);
         games_refresh();

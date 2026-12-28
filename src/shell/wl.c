@@ -725,14 +725,20 @@ static void mgr_toggle(void *d, struct zrn_xmb_manager_v1 *m)
 }
 
 static struct { bool pending; uint32_t running; char *id, *title, *output; } early;
+static uint32_t last_count = UINT32_MAX;
 
 static void mgr_state(void *d, struct zrn_xmb_manager_v1 *m, uint32_t running, const char *id, const char *title, const char *output)
 {
     (void)d, (void)m;
     if (C.started) {
         app_state_changed(running, id, title, output);
-        if (C.manager)
+        if (C.manager && running != last_count) {
+            last_count = running;
+            if (C.apps_build)
+                g_ptr_array_free(C.apps_build, TRUE);
+            C.apps_build = NULL;
             zrn_xmb_manager_v1_get_apps(C.manager);
+        }
         return;
     }
     early.pending = true; /* the menu does not exist yet */
@@ -863,7 +869,7 @@ static void reg_global(void *d, struct wl_registry *r, uint32_t name, const char
         C.shell_version = MIN(v, 4);
         C.shell = wl_registry_bind(r, name, &zwlr_layer_shell_v1_interface, C.shell_version);
     } else if (!strcmp(iface, zrn_xmb_manager_v1_interface.name)) {
-        C.manager = wl_registry_bind(r, name, &zrn_xmb_manager_v1_interface, MIN(v, 5));
+        C.manager = wl_registry_bind(r, name, &zrn_xmb_manager_v1_interface, MIN(v, 6));
         C.manager_name = name;
         app.have_manager = true;
         zrn_xmb_manager_v1_add_listener(C.manager, &mgr_listener, NULL);
@@ -1118,6 +1124,24 @@ void close_app_serial(uint32_t serial)
         zrn_xmb_manager_v1_close_app(C.manager, serial);
 }
 
+/* Close every serial in a comma-separated list (one app, many windows). */
+void close_all_serials(const char *arg, int n)
+{
+    (void)n;
+    if (!arg || !*arg) return;
+    char *copy = g_strdup(arg);
+    for (char *p = copy; *p; p++)
+        if (*p == ',') *p = '\0';
+    for (char *p = copy; *p || p == copy; ) {
+        if (*p)
+            close_app_serial((uint32_t)strtoul(p, NULL, 10));
+        p = strchr(p, '\0');
+        if (!p) break;
+        p++;
+    }
+    g_free(copy);
+}
+
 void tile_move_serial(uint32_t serial, const char *name)
 {
     if (C.manager && name && *name)
@@ -1128,6 +1152,12 @@ void tile_resize_serial(uint32_t serial, int mode)
 {
     if (C.manager)
         zrn_xmb_manager_v1_tile_resize_serial(C.manager, serial, (uint32_t)mode);
+}
+
+void tile_shift_serial(uint32_t serial, int dir)
+{
+    if (C.manager)
+        zrn_xmb_manager_v1_tile_shift_serial(C.manager, serial, (uint32_t)dir);
 }
 
 void display_set(const char *name, const char *mode, int rotation, int primary)

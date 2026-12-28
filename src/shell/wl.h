@@ -27,8 +27,10 @@ void displays_changed(void); /* the compositor applied a change */
 typedef struct { uint32_t serial; char *id, *title, *output; } AppEntry;
 GPtrArray *app_list(void); /* last get_apps answer; refreshed on state changes */
 void close_app_serial(uint32_t serial);
+void close_all_serials(const char *arg, int n); /* comma-separated serials */
 void tile_move_serial(uint32_t serial, const char *name);
 void tile_resize_serial(uint32_t serial, int mode);
+void tile_shift_serial(uint32_t serial, int dir); /* 0 up, 1 down, 2 left, 3 right */
 
 /* ---- tiling: secondary displays only ---- */
 /* Names of the in-layout displays that are not the primary. Empty

@@ -6,7 +6,7 @@
     session. Private to zrn-xmb; both sides are always built together.
   </description>
 
-  <interface name="zrn_xmb_manager_v1" version="5">
+  <interface name="zrn_xmb_manager_v1" version="6">
     <description summary="menu shell control">
       The "active app" is the toplevel that has, or last had, keyboard focus.
 
@@ -145,6 +145,15 @@
       </description>
       <arg name="serial" type="uint"/>
       <arg name="mode" type="uint"/>
+    </request>
+
+    <request name="tile_shift_serial">
+      <description summary="swap the app with this serial with its neighbour">
+        dir: 0 up, 1 down, 2 left, 3 right. Swaps tile positions
+        on its display; a no-op when there is no neighbour that way.
+      </description>
+      <arg name="serial" type="uint"/>
+      <arg name="dir" type="uint"/>
     </request>
 
     <event name="menu_toggle">

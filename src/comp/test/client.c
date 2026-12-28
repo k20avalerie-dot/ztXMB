@@ -589,6 +589,11 @@ static void run(char *line) {
 			sscanf(line, "%*s %*s %u %u", &s, &mode);
 			if (s) zrn_xmb_manager_v1_tile_resize_serial(zrn, s, mode);
 		}
+		if (!strcmp(a, "tile_shift_serial")) {
+			unsigned s = 0, dir = 0;
+			sscanf(line, "%*s %*s %u %u", &s, &dir);
+			if (s) zrn_xmb_manager_v1_tile_shift_serial(zrn, s, dir);
+		}
 		if (!strcmp(a, "tile_move_active")) {
 			sscanf(line, "%*s %*s %255s", b);
 			if (b[0]) zrn_xmb_manager_v1_tile_move_active(zrn, b);

@@ -165,6 +165,17 @@ static void tile_assign_boxes(struct output *o) {
 		if (!seen && n < 32)
 			list[n++] = a;
 	}
+	/* Reading order: explicit tile_pos first, then creation order. */
+	for (int i = 1; i < n; i++) {
+		struct app *k = list[i];
+		int j = i - 1;
+		while (j >= 0 && (list[j]->tile_pos < 0 ||
+					(k->tile_pos >= 0 && list[j]->tile_pos > k->tile_pos)))
+			list[j + 1] = list[j--];
+		list[j + 1] = k;
+	}
+	for (int i = 0; i < n; i++)
+		list[i]->tile_pos = i;
 	if (n == 1 && list[0]->solo_frac < 1.0) {
 		/* A lone tiled app may be sized by hand from the menu; the
 		 * fraction only applies while it is alone on the display. */
@@ -197,6 +208,56 @@ static void tile_assign_boxes(struct output *o) {
 				list[i]->tile_box.x, list[i]->tile_box.y, list[i]->solo_frac);
 		}
 	}
+}
+
+/* Swap a tiled app with its nearest neighbour up/down/left/right.
+ * dir: 0 up, 1 down, 2 left, 3 right. No neighbour = no-op. */
+void tile_shift_app(struct server *s, struct app *a, uint32_t dir) {
+	if (!a || !a->output || !a->mapped || !tile_candidate(a))
+		return;
+	struct output *o = a->output;
+	struct app *reps[32];
+	int n = 0;
+	struct app *b;
+	wl_list_for_each(b, &s->all_apps, all_link) {
+		if (b->output != o || !tile_candidate(b) || n >= 32) continue;
+		bool seen = false;
+		for (int i = 0; i < n; i++)
+			if (same_app(b, reps[i])) { seen = true; break; }
+		if (!seen)
+			reps[n++] = b;
+	}
+	int me = -1;
+	for (int i = 0; i < n; i++)
+		if (same_app(a, reps[i])) { me = i; break; }
+	if (me < 0 || n < 2) return;
+	/* Neighbour geometry from the boxes tiling actually gave each
+	 * rep, not a recomputed layout: the two orders can disagree. */
+	struct wlr_box boxes[32];
+	for (int i = 0; i < n; i++)
+		boxes[i] = reps[i]->tile_box;
+	int best = -1;
+	for (int i = 0; i < n; i++) {
+		if (i == me) continue;
+		int dx = boxes[i].x + boxes[i].width / 2 - (boxes[me].x + boxes[me].width / 2);
+		int dy = boxes[i].y + boxes[i].height / 2 - (boxes[me].y + boxes[me].height / 2);
+		int along = dir == 0 ? -dy : dir == 1 ? dy : dir == 2 ? -dx : dx;
+		int across = dir <= 1 ? dx : dy;
+		if (along <= 0 || abs(across) > along) continue;
+		if (best < 0 || abs(across) < abs(boxes[best].x + boxes[best].width / 2 - (boxes[me].x + boxes[me].width / 2)) ||
+				(dir <= 1 && abs(across) < abs(boxes[best].y + boxes[best].height / 2 - (boxes[me].y + boxes[me].height / 2))))
+			best = i;
+	}
+	if (best < 0) {
+		log_line("shift %s dir=%u: no neighbour", app_id(a) ? app_id(a) : "?", dir);
+		return;
+	}
+	int tmp = reps[me]->tile_pos;
+	reps[me]->tile_pos = reps[best]->tile_pos;
+	reps[best]->tile_pos = tmp;
+	log_line("shift %s dir=%u: swap with %s", app_id(a) ? app_id(a) : "?",
+		dir, app_id(reps[best]) ? app_id(reps[best]) : "?");
+	tile_relayout(s);
 }
 
 void tile_relayout(struct server *s) {
@@ -557,6 +618,7 @@ static void on_new_toplevel(struct wl_listener *l, void *data) {
 		a->type = APP_XDG;
 		a->xdg = t;
 		a->solo_frac = 1.0;
+		a->tile_pos = -1;
 		a->serial = ++s->next_serial;
 	}
 	if (!a || !app_create_tree(a, s->apps_tree)) {

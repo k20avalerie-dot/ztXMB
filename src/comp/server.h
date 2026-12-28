@@ -208,6 +208,7 @@ struct app {
 	bool output_is_pinned; /* output was chosen by next_output or a pin */
 	bool tile_explicit;  /* user explicitly put it on the primary: tile there */
 	double solo_frac;    /* lone tiled app: width share (1 = full) */
+	int tile_pos;        /* reading-order slot on its display, -1 = unset */
 	struct wlr_xdg_toplevel_decoration_v1 *deco;
 
 	struct wl_listener map, unmap, commit, destroy, new_popup;
@@ -289,6 +290,7 @@ void app_set_activated(struct app *a, bool activated);
 
 /* tile placement (in app.c, which owns app_layout) */
 void tile_relayout(struct server *s);
+void tile_shift_app(struct server *s, struct app *a, uint32_t dir);
 void tile_move_app(struct server *s, struct app *a, struct output *o);
 
 /* popup.c */

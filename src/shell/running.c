@@ -19,6 +19,14 @@ static void opt_close_serial(const char *arg, int n)
                        NULL, do_quit_serial, arg, 0);
 }
 
+static void opt_close_group(const char *arg, int n)
+{
+    (void)n;
+    if (!arg || !*arg) return;
+    dialog_confirm(NULL, tr("impose_plugin/msg_game_quit_ask", "Do you want to quit the game?"),
+                  NULL, close_all_serials, arg, 0);
+}
+
 static void opt_move_serial(const char *arg, int n)
 {
     (void)n;
@@ -42,7 +50,36 @@ static void opt_resize_serial(const char *arg, int n)
     tile_resize_serial((uint32_t)strtoul(arg, NULL, 10), n);
 }
 
-static void open_window_options(const char *arg, int n)
+static void opt_shift_serial(const char *arg, int n)
+{
+    if (!arg || !*arg) return;
+    tile_shift_serial((uint32_t)strtoul(arg, NULL, 10), n);
+}
+
+/* Submenus for one window (arg = its serial, comma-list for a group). */
+static void open_size_submenu(const char *arg, int n)
+{
+    (void)n;
+    if (!arg || !*arg) return;
+    panel_add("Full width", false, opt_resize_serial, arg, 0);
+    panel_add("Half width", false, opt_resize_serial, arg, 1);
+    panel_add("Two-thirds width", false, opt_resize_serial, arg, 2);
+    panel_add("One-third width", false, opt_resize_serial, arg, 3);
+    panel_show();
+}
+
+static void open_location_submenu(const char *arg, int n)
+{
+    (void)n;
+    if (!arg || !*arg) return;
+    panel_add("Up", false, opt_shift_serial, arg, 0);
+    panel_add("Down", false, opt_shift_serial, arg, 1);
+    panel_add("Left", false, opt_shift_serial, arg, 2);
+    panel_add("Right", false, opt_shift_serial, arg, 3);
+    panel_show();
+}
+
+static void open_display_submenu(const char *arg, int n)
 {
     (void)n;
     if (!arg || !*arg) return;
@@ -56,14 +93,27 @@ static void open_window_options(const char *arg, int n)
             panel_add(label, false, opt_move_serial_on, arg, (int)i);
             g_free(label);
         }
-    panel_add("Size: full width", false, opt_resize_serial, arg, 0);
-    panel_add("Size: half width", false, opt_resize_serial, arg, 1);
-    panel_add("Size: two-thirds width", false, opt_resize_serial, arg, 2);
-    panel_add("Size: one-third width", false, opt_resize_serial, arg, 3);
-    panel_add("Close", false, opt_close_serial, arg, 0);
     panel_show();
 }
 
+static void open_window_options(const char *arg, int n)
+{
+    (void)n;
+    if (!arg || !*arg) return;
+    /* Size/Location/Display act on the first serial of the group. */
+    char *first = g_strdup(arg);
+    char *comma = strchr(first, ',');
+    if (comma) *comma = '\0';
+    panel_add("Size...", false, open_size_submenu, first, 0);
+    panel_add("Location...", false, open_location_submenu, first, 0);
+    panel_add("Move to display...", false, open_display_submenu, first, 0);
+    panel_add("Close", false, opt_close_group, arg, 0);
+    g_free(first);
+    panel_show();
+}
+
+/* One row per app, not per window: an app with several windows shows
+ * once, e.g. "chromium (2 windows) — DP-3". */
 static void ask_quit(Item *it)
 {
     (void)it;
@@ -75,11 +125,34 @@ static void ask_quit(Item *it)
     }
     for (unsigned i = 0; i < apps->len; i++) {
         AppEntry *e = apps->pdata[i];
-        char *label = g_strdup(e->title && *e->title ? e->title : e->id);
-        char *num = g_strdup_printf("%u", e->serial);
-        panel_add(label, false, open_window_options, num, 0);
+        const char *key = e->id && *e->id ? e->id : (e->title && *e->title ? e->title : "");
+        bool seen = false;
+        for (unsigned j = 0; j < i; j++) {
+            AppEntry *prev = apps->pdata[j];
+            if (!strcmp(prev->id && *prev->id ? prev->id : "", key))
+                seen = true;
+        }
+        if (seen) continue;
+        GString *serials = g_string_new(NULL);
+        int count = 0;
+        const char *out = "";
+        for (unsigned j = i; j < apps->len; j++) {
+            AppEntry *o = apps->pdata[j];
+            if (strcmp(o->id && *o->id ? o->id : "", key)) continue;
+            if (count) g_string_append(serials, ",");
+            g_string_append_printf(serials, "%u", o->serial);
+            if (o->output && *o->output) out = o->output;
+            count++;
+        }
+        char *label;
+        if (count > 1)
+            label = g_strdup_printf("%s (%d windows)%s%s", e->title && *e->title ? e->title : key,
+                                    count, *out ? " — " : "", out);
+        else
+            label = g_strdup_printf("%s%s%s", e->title && *e->title ? e->title : key, *out ? " — " : "", out);
+        panel_add(label, false, open_window_options, serials->str, 0);
         g_free(label);
-        g_free(num);
+        g_string_free(serials, TRUE);
     }
     panel_show();
 }
@@ -102,59 +175,34 @@ static void act_return(Item *it)
         app_set_mode(MODE_HIDDEN);
 }
 
-static void do_quit(const char *arg, int n)
+static char *serial_of_active(void)
 {
-    (void)arg, (void)n;
-    if (app.close_active)
-        app.close_active();
-}
-
-static void opt_close(const char *arg, int n)
-{
-    (void)arg, (void)n;
-    do_quit(NULL, 0);
-}
-
-static void opt_move(const char *arg, int n)
-{
-    if (n < 0) { /* Move to primary */
-        const char *primary = tile_primary();
-        if (primary && *primary)
-            tile_move_active(primary);
-        return;
+    GPtrArray *apps = app_list();
+    if (!apps) return NULL;
+    for (unsigned i = 0; i < apps->len; i++) {
+        AppEntry *e = apps->pdata[i];
+        if (app.app_id && *app.app_id && e->id && *e->id && strcmp(app.app_id, e->id)) continue;
+        if (app.app_title && *app.app_title && e->title && *e->title &&
+            strcmp(app.app_title, e->title)) continue;
+        if (app.active_output && *app.active_output && e->output && *e->output &&
+            strcmp(app.active_output, e->output)) continue;
+        return g_strdup_printf("%u", e->serial);
     }
-    GPtrArray *secs = tile_secondaries();
-    if (secs && (unsigned)n < secs->len)
-        tile_move_active(secs->pdata[n]);
-}
-
-static void opt_resize(const char *arg, int n)
-{
-    (void)arg;
-    tile_resize_active(n);
+    return NULL;
 }
 
 static void running_options(Item *it)
 {
     (void)it;
-    panel_add("Close", false, opt_close, NULL, 0);
-    const char *primary = tile_primary();
-    if (primary && *primary)
-        panel_add("Move to primary", false, opt_move, NULL, -1);
-    GPtrArray *secs = tile_secondaries();
-    if (secs)
-        for (unsigned i = 0; i < secs->len; i++) {
-            char *label = g_strdup_printf("Move to %s", (const char *)secs->pdata[i]);
-            panel_add(label, false, opt_move, NULL, (int)i);
-            g_free(label);
-        }
-    /* Only meaningful while one app is tiled alone on its display;
-     * with several apps the tiling layout wins over these. */
-    panel_add("Size: full width", false, opt_resize, NULL, 0);
-    panel_add("Size: half width", false, opt_resize, NULL, 1);
-    panel_add("Size: two-thirds width", false, opt_resize, NULL, 2);
-    panel_add("Size: one-third width", false, opt_resize, NULL, 3);
+    char *serial = serial_of_active();
+    panel_add("Close", false, opt_close_serial, serial ? serial : "", 0);
+    if (serial) {
+        panel_add("Size...", false, open_size_submenu, serial, 0);
+        panel_add("Location...", false, open_location_submenu, serial, 0);
+        panel_add("Move to display...", false, open_display_submenu, serial, 0);
+    }
     panel_add("Windows...", false, open_picker, NULL, 0);
+    g_free(serial);
 }
 
 void running_add_items(Level *l)

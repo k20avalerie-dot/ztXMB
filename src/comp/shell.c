@@ -267,6 +267,13 @@ static void handle_tile_resize_serial(struct wl_client *c, struct wl_resource *r
 	tile_resize_app(s, app_by_serial(s, serial), mode);
 }
 
+static void handle_tile_shift_serial(struct wl_client *c, struct wl_resource *r,
+		uint32_t serial, uint32_t dir) {
+	(void)c, (void)r;
+	struct server *s = wl_resource_get_user_data(r);
+	tile_shift_app(s, app_by_serial(s, serial), dir);
+}
+
 static void handle_tile_move_active(struct wl_client *c, struct wl_resource *r,
 		const char *name) {
 	(void)c;
@@ -295,6 +302,7 @@ static const struct zrn_xmb_manager_v1_interface impl = {
 	.close_app = handle_close_app,
 	.tile_move_serial = handle_tile_move_serial,
 	.tile_resize_serial = handle_tile_resize_serial,
+	.tile_shift_serial = handle_tile_shift_serial,
 };
 
 static void on_resource_destroy(struct wl_resource *r) {
@@ -371,7 +379,7 @@ void shell_init(struct server *s) {
 	s->sent_output = strdup("");
 	s->shell_timer = wl_event_loop_add_timer(s->loop, on_restart, s);
 	s->shell_global = wl_global_create(s->display,
-		&zrn_xmb_manager_v1_interface, 5, s, on_bind);
+		&zrn_xmb_manager_v1_interface, 6, s, on_bind);
 }
 
 void shell_finish(struct server *s) {
