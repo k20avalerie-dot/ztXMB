@@ -62,8 +62,10 @@ static const struct {
      "display", display_populate, NULL, NULL},
     {"sound", "msg_sound_setting", "Sound Settings", "Adjusts settings for sound output.", "sound",
      sound_populate, NULL, sound_refresh},
+#ifndef __APPLE__ /* only NetworkManager is known */
     {"network", "msg_net_setting", "Network Settings", "Adjusts settings for the network.",
      "set-network", network_populate, NULL, network_refresh},
+#endif
 };
 
 static bool accessory_shown(void) { return bluetooth_available() || padmap_available(); }

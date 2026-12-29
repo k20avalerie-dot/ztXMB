@@ -11,5 +11,7 @@ Unchanged: all other files next to this one.
 Not from ps3-xmb: gui/, which stands in for Qt Gui and Qt OpenGL and lowers the
 shaders' "#version 430" to 420. Renderer::mapping() still asks for 430; the shell
 does not use it.
+On macOS, where OpenGL ends at 4.1, gui/ also rewrites the shaders for that, and
+../mac/ has the headers missing there. The files of ps3-xmb are the same.
 
 No firmware data is in here. The scene reads it from the user's own import.

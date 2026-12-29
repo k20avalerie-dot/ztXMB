@@ -41,6 +41,10 @@ static struct { const char *key, *def; } commands[CMD_COUNT] = {
 	[CMD_PLAY] = {"media_play", ""},
 	[CMD_NEXT] = {"media_next", ""},
 	[CMD_PREV] = {"media_prev", ""},
+	[CMD_SCREENSHOT_FULL] = {"screenshot_full",
+		"mkdir -p ~/Pictures && f=~/Pictures/screenshot-$(date +%Y%m%d-%H%M%S).png && grim \"$f\" && (command -v wl-copy >/dev/null && wl-copy < \"$f\" || true)"},
+	[CMD_SCREENSHOT_REGION] = {"screenshot_region",
+		"mkdir -p ~/Pictures && f=~/Pictures/screenshot-$(date +%Y%m%d-%H%M%S).png && g=$(slurp -b '#00000066' -c '#ffffffcc' -s '#ffffff22' -w 2) && [ -n \"$g\" ] && grim -g \"$g\" \"$f\" && (command -v wl-copy >/dev/null && wl-copy < \"$f\" || true)"},
 };
 
 static char *trim(char *p) {

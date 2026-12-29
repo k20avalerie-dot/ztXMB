@@ -9,12 +9,13 @@
  * from getting the keyboard.
  */
 #include <string.h>
+#include <time.h>
 
 #include "server.h"
 
 static struct layer *exclusive_layer(struct server *s, int hi, int lo) {
 	for (int n = hi; n >= lo; n--) {
-		struct layer *found = NULL;
+		struct layer *found = NULL, *shell = NULL;
 		struct output *o;
 		wl_list_for_each(o, &s->outputs, link) {
 			struct layer *l;
@@ -22,6 +23,14 @@ static struct layer *exclusive_layer(struct server *s, int hi, int lo) {
 				if (!l->wlr->surface->mapped ||
 						l->wlr->current.keyboard_interactive !=
 						ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE) {
+					continue;
+				}
+				/* Prefer non-shell overlay surfaces (slurp, pickers, OSDs) over XMB. */
+				if (n == ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY &&
+						!strcmp(l->wlr->namespace, SHELL_NAMESPACE)) {
+					if (!shell || o == s->focused_output) {
+						shell = l;
+					}
 					continue;
 				}
 				if (o == s->focused_output) {
@@ -35,6 +44,9 @@ static struct layer *exclusive_layer(struct server *s, int hi, int lo) {
 		}
 		if (found) {
 			return found;
+		}
+		if (shell) {
+			return shell;
 		}
 	}
 	return NULL;
@@ -114,6 +126,31 @@ static void raise(struct app *a, int depth) {
 	}
 }
 
+static void send_frame_done_cb(struct wlr_surface *surface, int sx, int sy,
+		void *data) {
+	(void)sx;
+	(void)sy;
+	wlr_surface_send_frame_done(surface, data);
+}
+
+/* Unstick clients (notably Chromium/Electron on Wayland) whose frame
+ * callbacks were skipped while occluded behind another fullscreen app. */
+static void wake_app_frames(struct app *a) {
+	struct timespec now;
+	clock_gettime(CLOCK_MONOTONIC, &now);
+	if (a->type == APP_XDG && a->xdg && a->xdg->base) {
+		wlr_xdg_surface_for_each_surface(a->xdg->base, send_frame_done_cb, &now);
+	} else {
+		struct wlr_surface *surf = app_surface(a);
+		if (surf) {
+			wlr_surface_for_each_surface(surf, send_frame_done_cb, &now);
+		}
+	}
+	if (a->output && a->output->wlr && a->output->wlr->enabled) {
+		wlr_output_schedule_frame(a->output->wlr);
+	}
+}
+
 void focus_app(struct server *s, struct app *a) {
 	if (a && a->mapped) {
 		s->active = a;
@@ -126,21 +163,27 @@ void focus_app(struct server *s, struct app *a) {
 		if (a->output) {
 			s->focused_output = a->output;
 		}
+		wake_app_frames(a);
 	}
 	s->focused_layer = NULL;
 	focus_update(s);
 }
 
-/* Next app after the active one. The order is left alone until Super is
- * released, so that repeated presses walk through all apps. */
-void focus_cycle(struct server *s) {
+/* Next (dir > 0) or previous (dir < 0) app relative to the active one. The
+ * order is left alone until Super/Alt is released, so repeated presses walk
+ * through all apps. */
+static void focus_cycle_dir(struct server *s, int dir) {
 	if (wl_list_empty(&s->apps)) {
 		return;
 	}
+	bool hide_menu = s->menu_shown;
 	s->cycling = true;
 	struct app *root = s->active ? app_root(s->active) : NULL;
-	struct wl_list *pos = root ? root->link.next : s->apps.next;
-	for (int n = wl_list_length(&s->apps) + 1; n > 0; n--, pos = pos->next) {
+	struct wl_list *pos = root ? (dir > 0 ? root->link.next : root->link.prev)
+		: (dir > 0 ? s->apps.next : s->apps.prev);
+	struct app *target = NULL;
+	for (int n = wl_list_length(&s->apps) + 1; n > 0;
+			n--, pos = dir > 0 ? pos->next : pos->prev) {
 		if (pos == &s->apps) {
 			continue;
 		}
@@ -152,11 +195,31 @@ void focus_cycle(struct server *s) {
 		struct app *b;
 		wl_list_for_each(b, &s->apps, link) {
 			if (app_root(b) == a) {
-				focus_app(s, b);
-				return;
+				target = b;
+				break;
 			}
 		}
+		if (target) {
+			break;
+		}
 	}
+	if (!target && hide_menu && s->active) {
+		target = s->active; /* only one app open: Alt+Tab returns to it */
+	}
+	if (hide_menu) {
+		shell_menu_toggle(s);
+	}
+	if (target) {
+		focus_app(s, target);
+	}
+}
+
+void focus_cycle(struct server *s) {
+	focus_cycle_dir(s, 1);
+}
+
+void focus_cycle_prev(struct server *s) {
+	focus_cycle_dir(s, -1);
 }
 
 void focus_cycle_end(struct server *s) {

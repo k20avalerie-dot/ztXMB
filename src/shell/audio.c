@@ -1,9 +1,13 @@
 #include "audio.h"
 #include "util.h"
 #include <math.h>
+#include <string.h>
+#ifdef __APPLE__
+#include <SDL3/SDL.h>
+#else
 #include <pipewire/pipewire.h>
 #include <spa/param/audio/format-utils.h>
-#include <string.h>
+#endif
 
 #define RATE 48000
 #define VOICES 8
@@ -20,13 +24,17 @@ static struct {
     int boot_stop_ms;                     /* atomic: > 0 fade the chime out */
     int streaming;                        /* atomic */
     int hold;                             /* atomic: no sleep */
-    /* Only touched by the PipeWire thread. */
+    /* Only touched by the thread that plays. */
     struct { int sound, at; } voice[VOICES];
     float boot_gain, boot_step;
     int quiet;                            /* frames of silence sent */
+#ifdef __APPLE__
+    SDL_AudioStream *stream;              /* main thread */
+#else
     struct pw_thread_loop *loop;
     struct pw_stream *stream;
     int tries;
+#endif
 } A;
 
 /* ---- clips (worker thread) -------------------------------------------- */
@@ -110,7 +118,7 @@ static void tone(Clip *c, float at, float freq, float decay, float gain, float p
 /* Original sounds, used when there are no assets. */
 static void synth(Sound s, Clip *c)
 {
-    static const float len[SND_COUNT] = {0.06f, 0.08f, 0.35f, 0.25f, 0.2f, 7.0f, 7.0f, 0.01f};
+    static const float len[SND_COUNT] = {0.06f, 0.08f, 0.35f, 0.25f, 0.2f, 0.2f, 0.5f, 7.0f, 7.0f, 0.01f};
     c->frames = (int)(len[s] * RATE);
     c->data = g_new0(float, (gsize)c->frames * 2 + 2);
     switch (s) {
@@ -119,6 +127,8 @@ static void synth(Sound s, Clip *c)
     case SND_DECIDE: tone(c, 0, 880, 0.05f, 0.09f, 0); tone(c, 0.045f, 1318, 0.09f, 0.09f, 0); break;
     case SND_CANCEL: tone(c, 0, 988, 0.04f, 0.08f, 0); tone(c, 0.04f, 659, 0.07f, 0.08f, 0); break;
     case SND_OPTION: tone(c, 0, 1175, 0.05f, 0.08f, 0); break;
+    case SND_OK: tone(c, 0, 988, 0.04f, 0.07f, 0); tone(c, 0.05f, 1318, 0.08f, 0.07f, 0); break;
+    case SND_TROPHY: tone(c, 0, 1046, 0.08f, 0.08f, 0); tone(c, 0.08f, 1318, 0.08f, 0.08f, 0); tone(c, 0.16f, 1568, 0.18f, 0.08f, 0); break;
     case SND_BOOT:
     case SND_BOOT_OLD: {
         /* A slow open chord that blooms and fades. */
@@ -149,7 +159,8 @@ static void clips_work(void *unused)
 {
     (void)unused;
     static const char *const role[SND_COUNT] = {"sound.cursor", "sound.cursor", "sound.decide",
-                                                "sound.cancel", "sound.option", "sound.boot",
+                                                "sound.cancel", "sound.option", "sound.system_ok",
+                                                "sound.trophy", "sound.boot",
                                                 "sound.boot_old", "sound.gameboot"};
     for (int i = 0; i < SND_COUNT; i++) {
         char *p = asset_role(role[i]);
@@ -162,23 +173,11 @@ static void clips_work(void *unused)
 
 static void clips_done(void *unused) { (void)unused; }
 
-/* ---- PipeWire thread -------------------------------------------------- */
+/* ---- the thread that plays --------------------------------------------- */
 
-static void on_process(void *unused)
+/* n frames of what is to be heard; false: silence. */
+static bool mix(float *out, int n)
 {
-    (void)unused;
-    struct pw_buffer *b = pw_stream_dequeue_buffer(A.stream);
-    if (!b)
-        return;
-    struct spa_data *d = &b->buffer->datas[0];
-    float *out = d->data;
-    if (!out) {
-        pw_stream_queue_buffer(A.stream, b);
-        return;
-    }
-    int n = d->maxsize / (2 * sizeof(float));
-    if (b->requested)
-        n = MIN(n, (int)b->requested);
     memset(out, 0, n * 2 * sizeof(float));
     int req = g_atomic_int_and((guint *)&A.requests, 0);
     for (int s = 0; s < SND_COUNT; s++) {
@@ -223,6 +222,28 @@ static void on_process(void *unused)
         if (A.voice[v].at >= c->frames || (chime(s) && A.boot_gain <= 0))
             A.voice[v].sound = -1;
     }
+    return any;
+}
+
+#ifndef __APPLE__
+/* ---- PipeWire thread -------------------------------------------------- */
+
+static void on_process(void *unused)
+{
+    (void)unused;
+    struct pw_buffer *b = pw_stream_dequeue_buffer(A.stream);
+    if (!b)
+        return;
+    struct spa_data *d = &b->buffer->datas[0];
+    float *out = d->data;
+    if (!out) {
+        pw_stream_queue_buffer(A.stream, b);
+        return;
+    }
+    int n = d->maxsize / (2 * sizeof(float));
+    if (b->requested)
+        n = MIN(n, (int)b->requested);
+    bool any = mix(out, n);
     d->chunk->offset = 0;
     d->chunk->stride = 2 * sizeof(float);
     d->chunk->size = n * 2 * sizeof(float);
@@ -296,8 +317,48 @@ static int wake(struct spa_loop *l, bool async, uint32_t seq, const void *data, 
         pw_stream_set_active(A.stream, true);
     return 0;
 }
+#endif
 
 /* ---- main thread ------------------------------------------------------ */
+
+#ifdef __APPLE__
+#define SLEEP_S 20 /* an open device keeps the Mac awake */
+
+static void SDLCALL feed(void *unused, SDL_AudioStream *s, int need, int total)
+{
+    (void)unused, (void)total;
+    float buf[2 * 512];
+    for (int n = need / (int)(2 * sizeof(float)); n > 0; n -= 512) {
+        int k = MIN(n, 512);
+        bool any = mix(buf, k);
+        g_atomic_int_set(&A.quiet, any ? 0 : MIN(A.quiet + k, SLEEP_S * RATE));
+        SDL_PutAudioStreamData(s, buf, k * 2 * sizeof(float));
+    }
+}
+
+static gboolean may_sleep(void *unused)
+{
+    (void)unused;
+    if (A.stream && g_atomic_int_get(&A.quiet) >= SLEEP_S * RATE && !g_atomic_int_get(&A.hold)) {
+        SDL_DestroyAudioStream(A.stream);
+        A.stream = NULL;
+    }
+    return G_SOURCE_CONTINUE;
+}
+
+static void sound_open(void)
+{
+    if (A.stream)
+        return;
+    const SDL_AudioSpec spec = {SDL_AUDIO_F32, 2, RATE};
+    g_atomic_int_set(&A.quiet, 0);
+    A.stream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, feed, NULL);
+    if (A.stream)
+        SDL_ResumeAudioStreamDevice(A.stream);
+    else
+        g_printerr("no sound: %s\n", SDL_GetError());
+}
+#endif
 
 void audio_init(bool enabled)
 {
@@ -307,7 +368,18 @@ void audio_init(bool enabled)
     if (!enabled)
         return;
     job_run(clips_work, clips_done, NULL);
+#ifdef __APPLE__
+    SDL_SetHint(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES, "512");
+    if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) {
+        g_printerr("no sound: %s\n", SDL_GetError());
+        return;
+    }
+    sound_open();
+    g_atomic_int_set(&A.streaming, A.stream != NULL);
+    g_timeout_add_seconds(5, may_sleep, NULL);
+#else
     g_thread_unref(g_thread_new("audio-connect", connect_thread, NULL));
+#endif
 }
 
 void audio_set_muted(bool muted) { A.muted = muted; }
@@ -318,7 +390,12 @@ void audio_play(Sound s)
     if (!A.enabled || (A.muted && !chime(s)) || !audio_ready() || !A.loop)
         return;
     g_atomic_int_or((guint *)&A.requests, 1u << s);
+#ifdef __APPLE__
+    g_atomic_int_set(&A.quiet, 0);
+    sound_open();
+#else
     pw_loop_invoke(pw_thread_loop_get_loop(A.loop), wake, 0, NULL, 0, false, NULL);
+#endif
 }
 
 void audio_hold(bool on) { g_atomic_int_set(&A.hold, on); }
@@ -331,9 +408,15 @@ void audio_boot_stop(float fade_s)
 
 void audio_shutdown(void)
 {
+#ifdef __APPLE__
+    if (A.stream)
+        SDL_DestroyAudioStream(A.stream);
+    A.stream = NULL;
+#else
     if (A.loop && g_atomic_int_get(&A.streaming)) {
         pw_thread_loop_stop(A.loop);
         pw_stream_destroy(A.stream);
         pw_thread_loop_destroy(A.loop);
     }
+#endif
 }

@@ -61,6 +61,17 @@
       <arg name="primary" type="uint" summary="1 set primary, 2 clear primary, 0 otherwise"/>
     </request>
 
+    <request name="focus_matching" since="3">
+      <description summary="focus an already-running app by its id">
+        Searches mapped windows for one whose whole app_id (X11: class) is
+        one of the two, ignoring case. Empty strings match nothing.
+        If found, hides the menu overlay, focuses that window, and replies
+        with focus_result(1). Otherwise replies with focus_result(0).
+      </description>
+      <arg name="wm_class" type="string" summary="StartupWMClass, or the program's name"/>
+      <arg name="id" type="string" summary="desktop id without .desktop"/>
+    </request>
+
     <request name="get_secondaries">
       <description summary="ask for the displays that tile, i.e. not the primary">
         The compositor replies with one secondary_info event per in-layout
@@ -172,6 +183,13 @@
       <arg name="app_id" type="string" summary="app id (or X11 class) of the active app"/>
       <arg name="title" type="string" summary="title of the active app"/>
       <arg name="active_output" type="string" summary="connector of the active app, or empty"/>
+    </event>
+
+    <event name="focus_result" since="3">
+      <description summary="reply to focus_matching">
+        found is 1 if an existing window was raised and focused, else 0.
+      </description>
+      <arg name="found" type="uint"/>
     </event>
 
     <event name="app_info">

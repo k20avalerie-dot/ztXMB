@@ -48,11 +48,13 @@ bool ui_leave(bool (*gone)(const Level *l, const char *arg), const char *arg);
 void ui_select_item(const char *level_key, const char *item_key);
 /* The menu itself is in front: no program, dialog, panel, page or sub-screen. */
 bool ui_idle(void);
+bool ui_menu_free(void); /* the columns have the controls: nothing is open above them */
 /* Rebuilds every open column whose key starts with prefix, keeping the
  * selection on the same item. Call it when the data behind it changed. */
 void ui_rebuild(const char *prefix);
 void ui_select_category(const char *key, const char *item_key);
 const char *ui_category_key(void);
+const char *ui_selected_key(void);
 
 /* ---- side panel ---- */
 typedef void (*PanelFn)(const char *arg, int num);

@@ -6,6 +6,7 @@
 #include "metrics.h"
 #include "ribbon.h"
 #include "util.h"
+#include "vis_canyon.h"
 #include "wave_scene.h"
 #include <EGL/egl.h>
 #include <math.h>
@@ -179,8 +180,53 @@ static bool draw_scene(int w, int h, const WaveLook *look)
     return true;
 }
 
+static bool draw_canyon(int w, int h, const WaveLook *look)
+{
+    if (!gfx_desktop() || vis_canyon_failed())
+        return false;
+    if (!vis_canyon_ready() && !vis_canyon_init())
+        return false;
+    gfx_flush();
+    unsigned tex = vis_canyon_draw(w, h, passed);
+    gfx_restore();
+    passed = 0;
+    if (!tex)
+        return false;
+    Tex t = {tex, w, h};
+    float fade = look->fade;
+    glViewport(0, 0, w, h);
+    gfx_tex_uv(&t, 0, 0, w, h, (float[4]){0, 1, 1, 0}, (Color){fade, fade, fade, look->alpha});
+    gfx_flush();
+    return true;
+}
+
+static bool draw_earth(int w, int h, const WaveLook *look)
+{
+    if (!gfx_desktop() || vis_earth_failed())
+        return false;
+    if (!vis_earth_ready() && !vis_earth_init())
+        return false;
+    gfx_flush();
+    unsigned tex = vis_earth_draw(w, h, passed);
+    gfx_restore();
+    passed = 0;
+    if (!tex)
+        return false;
+    Tex t = {tex, w, h};
+    float fade = look->fade;
+    glViewport(0, 0, w, h);
+    gfx_tex_uv(&t, 0, 0, w, h, (float[4]){0, 1, 1, 0}, (Color){fade, fade, fade, look->alpha});
+    gfx_flush();
+    return true;
+}
+
 void wave_draw(int w, int h, double time, const WaveLook *look)
 {
+    if (look->earth && draw_earth(w, h, look))
+        return;
+    if (look->canyon && draw_canyon(w, h, look))
+        return;
+    vis_canyon_audio_active(false);
     if (look->picture) {
         draw_picture(w, h, look);
         return;

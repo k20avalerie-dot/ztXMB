@@ -58,6 +58,9 @@ void proc_change(const char *const *argv, int timeout_ms, ProcDone done, void *u
 int procs_pending(void);
 /* True if this command must not run because of --dry-run; it is printed then. */
 bool proc_pretend(const char *const *argv);
+#ifdef __APPLE__
+void mac_environment(void);                 /* before anything else: PATH and character set */
+#endif
 bool have_program(const char *name);        /* cached PATH lookup */
 #define ARGV(...) ((const char *const[]){__VA_ARGS__, NULL})
 

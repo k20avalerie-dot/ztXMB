@@ -1,4 +1,7 @@
 #include "images.h"
+#ifdef __APPLE__
+#include "apps_mac.h"
+#endif
 #include "anim.h"
 #include "app.h"
 #include "icons.h"
@@ -363,6 +366,11 @@ static void load_work(void *data)
     case IMG_NONE:
         break;
     }
+#ifdef __APPLE__
+    if (path && im->kind == IMG_THEME && g_str_has_suffix(path, ".app"))
+        s = apps_mac_icon(path, im->px);
+    else
+#endif
     if (path)
         s = load_file(path, im->px, &orient);
     g_free(path);

@@ -121,7 +121,9 @@ static void go_low(gpointer unused)
 {
     (void)unused;
     setpriority(PRIO_PROCESS, 0, 19);
+#ifdef __linux__
     syscall(SYS_ioprio_set, 1 /* this process */, 0, 3 << 13 /* idle class */);
+#endif
 }
 
 Stream *stream_start(const char *const *argv, StreamFlags flags, const char *input, StreamLine line,

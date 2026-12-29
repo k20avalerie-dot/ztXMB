@@ -10,7 +10,7 @@ import ctypes, errno, json, os, re, signal, stat, sys, time
 from pathlib import Path
 
 HOME = Path(os.path.realpath(Path.home()))
-MEDIA = Path(os.path.realpath(os.environ.get("ZRN_MEDIA_DIR") or f"/run/media/{HOME.name}"))
+MEDIA = Path(os.path.realpath(os.environ.get("ZRN_MEDIA_DIR") or ("/Volumes" if sys.platform == "darwin" else f"/run/media/{HOME.name}")))
 STEP = 4 << 20       # one read
 FLUSH = 64 << 20     # so that the progress of a slow USB stick is the truth
 WHY = {errno.ENOSPC: "There is not enough free space.", errno.EDQUOT: "There is not enough free space.",
@@ -106,7 +106,7 @@ def copy_file(src, dst, progress):
                         view = view[g.write(view):]
                     since += len(data)
                     if since >= FLUSH:
-                        os.fdatasync(g.fileno())
+                        getattr(os, "fdatasync", os.fsync)(g.fileno())
                         since = 0
                     progress.add(len(data), src.name)
                 st = os.fstat(f.fileno())

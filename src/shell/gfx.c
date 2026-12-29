@@ -13,7 +13,7 @@ static struct {
     int n, w, h;
     float ox, oy;
     bool npot_mip, desktop;
-    GLuint vao;
+    GLuint vao, target;
 } G;
 
 static GLuint compile(GLenum type, const char *src)
@@ -58,6 +58,7 @@ GLuint gfx_program(const char *vs, const char *fs, const char *const *attribs)
     return p;
 }
 
+#ifndef __APPLE__ /* there: gfx_mac.c */
 static struct { EGLDisplay d; EGLConfig conf; const EGLint *attribs; } main_context;
 
 EGLContext gfx_second_context(void)
@@ -78,6 +79,7 @@ void gfx_drop_context(EGLContext c)
     eglDestroyContext(main_context.d, c);
     eglReleaseThread();
 }
+#endif
 
 bool gfx_software(void)
 {
@@ -85,6 +87,7 @@ bool gfx_software(void)
     return r && (strstr(r, "llvmpipe") || strstr(r, "softpipe") || strstr(r, "swrast") || strstr(r, "Software"));
 }
 
+#ifndef __APPLE__
 EGLContext gfx_context(EGLDisplay d, EGLint surface, EGLConfig *conf)
 {
     /* The simple ribbon has edges that want multisampling, the scene has not. */
@@ -115,6 +118,7 @@ EGLContext gfx_context(EGLDisplay d, EGLint surface, EGLConfig *conf)
     }
     return EGL_NO_CONTEXT;
 }
+#endif
 
 bool gfx_desktop(void) { return G.desktop; }
 
@@ -129,11 +133,13 @@ static void bind_vao(void)
     bind(G.vao);
 }
 
+void gfx_set_target(unsigned framebuffer) { G.target = framebuffer; }
+
 void gfx_restore(void)
 {
     if (G.desktop)
         bind_vao();
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glBindFramebuffer(GL_FRAMEBUFFER, G.target);
     glBindBuffer(GL_ARRAY_BUFFER, 0);
     glActiveTexture(GL_TEXTURE0);
     glEnable(GL_BLEND);

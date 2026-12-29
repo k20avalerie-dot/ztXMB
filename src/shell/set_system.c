@@ -3,11 +3,15 @@
 #include "util.h"
 #include "media.h"
 #include "setup.h"
+#ifdef __APPLE__
+#include "status_mac.h"
+#endif
 #include <GLES2/gl2.h>
 #include <string.h>
 #include <sys/statvfs.h>
 #include <sys/utsname.h>
 
+#ifndef __APPLE__
 static char *field(const char *file, const char *key, const char *sep)
 {
     char *text = NULL, *val = NULL;
@@ -31,6 +35,7 @@ static char *field(const char *file, const char *key, const char *sep)
     }
     return val;
 }
+#endif
 
 static void line_free(const char *k, char *v)
 {
@@ -43,9 +48,17 @@ static void act_info(Item *it)
     struct utsname un;
     struct statvfs vfs;
     dialog_info(it->title, NULL);
+#ifdef __APPLE__
+    line_free("System Software", mac_version());
+#else
     line_free("System Software", field("/etc/os-release", "PRETTY_NAME=", "="));
+#endif
     if (uname(&un) == 0)
         dialog_line("Kernel", un.release);
+#ifdef __APPLE__
+    line_free("Model", mac_model());
+    line_free("Processor", mac_processor());
+#else
     char *vendor = read_file_line("/sys/class/dmi/id/sys_vendor");
     char *model = read_file_line("/sys/class/dmi/id/product_name");
     if (model)
@@ -54,7 +67,17 @@ static void act_info(Item *it)
     g_free(vendor);
     g_free(model);
     line_free("Processor", field("/proc/cpuinfo", "model name", ": "));
+#endif
     dialog_line("Graphics", (const char *)glGetString(GL_RENDERER));
+#ifdef __APPLE__
+    guint64 unused, all;
+    if (mac_memory(&unused, &all)) {
+        char *a = g_format_size_full(unused, G_FORMAT_SIZE_IEC_UNITS), *t = g_format_size_full(all, G_FORMAT_SIZE_IEC_UNITS);
+        line_free("Memory (Free / Total)", g_strdup_printf("%s / %s", a, t));
+        g_free(a);
+        g_free(t);
+    }
+#else
     char *mem = field("/proc/meminfo", "MemTotal:", ":"), *avail = field("/proc/meminfo", "MemAvailable:", ":");
     if (mem && avail) {
         char *a = g_format_size_full(g_ascii_strtoull(avail, NULL, 10) * 1024, G_FORMAT_SIZE_IEC_UNITS);
@@ -65,6 +88,7 @@ static void act_info(Item *it)
     }
     g_free(mem);
     g_free(avail);
+#endif
     if (statvfs(g_get_home_dir(), &vfs) == 0) {
         char *f = format_size((guint64)vfs.f_bavail * vfs.f_frsize);
         char *t = format_size((guint64)vfs.f_blocks * vfs.f_frsize);
@@ -73,12 +97,18 @@ static void act_info(Item *it)
         g_free(t);
     }
     dialog_line("Host Name", g_get_host_name());
+#ifdef __APPLE__
+    long m = mac_uptime() / 60;
+    if (m >= 0)
+        line_free("Running Time", g_strdup_printf("%ld h %02ld min", m / 60, m % 60));
+#else
     char *up = read_file_line("/proc/uptime");
     if (up) {
         long m = (long)(g_ascii_strtod(up, NULL) / 60);
         line_free("Running Time", g_strdup_printf("%ld h %02ld min", m / 60, m % 60));
     }
     g_free(up);
+#endif
     dialog_line("Menu Version", XMB_VERSION);
 }
 

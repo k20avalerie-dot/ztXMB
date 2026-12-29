@@ -8,7 +8,9 @@
 #include <string.h>
 #ifdef __linux__
 #include <glib-unix.h>
+#ifdef __linux__
 #include <sys/inotify.h>
+#endif
 #include <unistd.h>
 #endif
 

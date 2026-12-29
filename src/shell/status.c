@@ -5,6 +5,7 @@
 
 Status status = {.battery = -1};
 
+#ifndef __APPLE__ /* there: status_mac.c */
 static char *sys(const char *base, const char *name, const char *file)
 {
     char *p = g_build_filename(base, name, file, NULL), *v = read_file_line(p);
@@ -67,6 +68,7 @@ void status_poll(void)
     poll_battery();
     poll_net();
 }
+#endif
 
 const char *status_date_order(void)
 {

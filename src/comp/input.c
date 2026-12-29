@@ -165,8 +165,27 @@ static bool binding(struct server *s, uint32_t mods, xkb_keysym_t sym,
 		}
 		return true;
 	}
-	if (mods == WLR_MODIFIER_LOGO && sym == XKB_KEY_Tab) {
+	if (sym == XKB_KEY_Print && s->conf.cmd[CMD_SCREENSHOT_FULL] &&
+			*s->conf.cmd[CMD_SCREENSHOT_FULL]) {
+		spawn_detached(s->conf.cmd[CMD_SCREENSHOT_FULL]);
+		return true;
+	}
+	if (mods == (WLR_MODIFIER_LOGO | WLR_MODIFIER_SHIFT) &&
+			(sym == XKB_KEY_s || sym == XKB_KEY_S) &&
+			s->conf.cmd[CMD_SCREENSHOT_REGION] &&
+			*s->conf.cmd[CMD_SCREENSHOT_REGION]) {
+		spawn_detached(s->conf.cmd[CMD_SCREENSHOT_REGION]);
+		return true;
+	}
+	if ((mods == WLR_MODIFIER_LOGO || mods == WLR_MODIFIER_ALT) &&
+			sym == XKB_KEY_Tab) {
 		focus_cycle(s);
+		return true;
+	}
+	if ((mods == (WLR_MODIFIER_LOGO | WLR_MODIFIER_SHIFT) ||
+			mods == (WLR_MODIFIER_ALT | WLR_MODIFIER_SHIFT)) &&
+			(sym == XKB_KEY_Tab || sym == XKB_KEY_ISO_Left_Tab)) {
+		focus_cycle_prev(s);
 		return true;
 	}
 	return media_key(s, sym, code);
@@ -188,9 +207,10 @@ static void on_key(struct wl_listener *l, void *data) {
 	int n = xkb_state_key_get_syms(k->wlr->xkb_state, e->keycode + 8, &syms);
 	int m = xkb_keymap_key_get_syms_by_level(k->wlr->keymap, e->keycode + 8,
 		0, 0, &raw);
-	bool super = false;
+	bool super = false, alt = false;
 	for (int i = 0; i < m; i++) {
 		super |= raw[i] == XKB_KEY_Super_L || raw[i] == XKB_KEY_Super_R;
+		alt |= raw[i] == XKB_KEY_Alt_L || raw[i] == XKB_KEY_Alt_R;
 	}
 
 	if (!pressed) {
@@ -198,8 +218,10 @@ static void on_key(struct wl_listener *l, void *data) {
 			s->repeat_cmd = -1;
 			wl_event_source_timer_update(s->repeat_timer, 0);
 		}
-		if (super) {
+		if (super || alt) {
 			focus_cycle_end(s);
+		}
+		if (super) {
 			if (s->super_tap && e->time_msec - s->super_time < TAP_MAX_MS) {
 				shell_menu_toggle(s);
 			}

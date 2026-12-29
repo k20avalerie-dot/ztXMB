@@ -12,6 +12,8 @@ typedef struct {
     Color base;              /* used when there are no gradients */
     float level;             /* brightness of base for the hour */
     const Tex *picture;      /* a wallpaper instead of all of it, or NULL */
+    bool canyon;             /* PS3 canyon music visualizer instead of the wave */
+    bool earth;              /* PS3 Earth (Gaia) music visualizer instead of the wave */
     float alpha;             /* opacity over a running app, 1 = none there */
     float fade;              /* 0 black .. 1, at start-up */
     float start[2];          /* 0..1: presets gameboot2 and gameboot3 */

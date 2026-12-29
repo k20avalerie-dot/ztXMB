@@ -101,6 +101,12 @@ Item *ui_selected(void)
     return l->items->len ? l->items->pdata[l->sel] : NULL;
 }
 
+const char *ui_selected_key(void)
+{
+    Item *it = ui_selected();
+    return it ? it->key : NULL;
+}
+
 void ui_push(const char *key, const char *title, Populate p, const char *arg)
 {
     /* A column that is still sliding out makes room at once. */
@@ -281,6 +287,12 @@ bool ui_idle(void)
 {
     return app.mode == MODE_HOME && !boot_locked() && !app.running && !ui.launching && !gameboot_running() &&
            !ui.depth && !ui.dlg.open && !ui.panel.open && !page_open() && !setup_running();
+}
+
+bool ui_menu_free(void)
+{
+    return app.mode != MODE_HIDDEN && !boot_locked() && !ui.launching && !gameboot_running() && !ui.dlg.open &&
+           !ui.panel.open && !page_open() && !setup_running();
 }
 
 static void slider_set(int v)

@@ -3,7 +3,11 @@
 #include "boot.h"
 #include "offscreen.h"
 #include "util.h"
+#ifdef __APPLE__
+#include "sdl.h"
+#else
 #include "wl.h"
+#endif
 #include <locale.h>
 #include <signal.h>
 #include <stdio.h>
@@ -16,6 +20,9 @@ static void usage(void)
          "  --assets DIR         use only this asset directory (\"none\": no assets)\n"
          "  --no-boot            skip the start-up sequence\n"
          "  --boot               play it even if it was played in this session\n"
+#ifdef __APPLE__
+         "  --windowed           a window instead of the full screen (Cmd+F switches)\n"
+#endif
          "  --dry-run            print commands that change something, do not run them\n"
          "  --time \"YYYY-MM-DD HH:MM\"  pretend the clock says this\n"
          "tests, without a compositor (implies --dry-run):\n"
@@ -36,17 +43,27 @@ static int64_t parse_time(const char *s)
 
 int main(int argc, char **argv)
 {
+#ifdef __APPLE__
+    mac_environment();
+#endif
     setlocale(LC_ALL, "");
     setlocale(LC_NUMERIC, "C");
     signal(SIGPIPE, SIG_IGN);
     OffscreenOptions o = {.frames = -1, .w = 1920, .h = 1080, .out = "."};
     int boot = -1;
+#ifdef __APPLE__
+    bool windowed = false;
+#endif
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
         if (!strcmp(a, "--no-boot")) {
             boot = 0;
         } else if (!strcmp(a, "--boot")) {
             boot = 1;
+#ifdef __APPLE__
+        } else if (!strcmp(a, "--windowed")) {
+            windowed = true;
+#endif
         } else if (!strcmp(a, "--dry-run")) {
             app.dry_run = true;
         } else if (!strcmp(a, "--run-tools")) {
@@ -86,7 +103,12 @@ int main(int argc, char **argv)
         return offscreen_run(&o);
     }
     audio_init(true);
-    int rc = wl_run(boot >= 0 ? boot == 1 : boot_first_time());
+    bool play = boot >= 0 ? boot == 1 : boot_first_time();
+#ifdef __APPLE__
+    int rc = sdl_run(play, windowed);
+#else
+    int rc = wl_run(play);
+#endif
     audio_shutdown();
     return rc;
 }

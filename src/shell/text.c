@@ -82,7 +82,10 @@ void text_init(void)
     g_string_free(asset, TRUE);
     T.weight = PANGO_WEIGHT_NORMAL;
 
-    PangoFontMap *map = pango_cairo_font_map_new();
+    /* Not the default one of macOS, which does not know fonts added to fontconfig. */
+    PangoFontMap *map = pango_cairo_font_map_new_for_font_type(CAIRO_FONT_TYPE_FT);
+    if (!map)
+        map = pango_cairo_font_map_new();
     T.ctx = pango_font_map_create_context(map);
     g_object_unref(map);
     pango_cairo_context_set_resolution(T.ctx, 72);

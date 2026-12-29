@@ -509,7 +509,7 @@ static void draw_panel(float a)
 
 /* ---- dialogs ---------------------------------------------------------- */
 
-void draw_hint(float x, Button b, const char *text, float a)
+void draw_hint_at(float x, float y, Button b, const char *text, float a)
 {
     static const struct { Button b; const char *key, *sony, *letter; } glyphs[] = {
         {B_CROSS, "Enter", "btn-cross", "btn-a"}, {B_CIRCLE, "Esc", "btn-circle", "btn-b"},
@@ -517,8 +517,7 @@ void draw_hint(float x, Button b, const char *text, float a)
     unsigned g = 0;
     while (glyphs[g].b != b)
         g++;
-    float px = PX(PX_HINT), y = PX(HINT_Y);
-    x = W / 2 + S(x - 960);
+    float px = PX(PX_HINT);
     if (app.hints == HINT_KEYS) {
         const char *key = glyphs[g].key;
         if (!key)
@@ -537,7 +536,12 @@ void draw_hint(float x, Button b, const char *text, float a)
         image_draw_builtin(icon, x, y, PX(HINT_ICON), WHITE(a), 0);
         x += PX(HINT_TEXT_DX);
     }
-    text_draw(text, px, x, draw_middle(PX(HINT_TEXT_Y), px), 0, ALIGN_LEFT, WHITE(a));
+    text_draw(text, px, x, y, 0, ALIGN_LEFT, WHITE(a));
+}
+
+void draw_hint(float x, Button b, const char *text, float a)
+{
+    draw_hint_at(W / 2 + S(x - 960), PX(HINT_Y), b, text, a);
 }
 
 void draw_spinner(float cx, float cy, float size, float a)
@@ -675,6 +679,7 @@ void ui_draw(int w, int h, float alpha)
             draw_status(a * behind);
         }
         draw_panel(a * behind);
+        notify_cards_draw(W, H, s, a);
         page_draw(a * dialog);
         if (gameboot_running()) {
             if (!gameboot_locked()) /* the original's busy sign */
@@ -691,45 +696,4 @@ void ui_draw(int w, int h, float alpha)
     }
     notify_draw(W, H, s);
     gfx_view(0, 0);
-}
-
-/* ---- on-screen messages ----------------------------------------------- */
-
-static struct { char *icon, *text; double at; } note = {.at = -100};
-
-void notify(const char *icon, const char *text)
-{
-    g_free(note.icon);
-    g_free(note.text);
-    note.icon = g_strdup(icon);
-    note.text = g_strdup(text);
-    note.at = app.now;
-    if (app.wake)
-        app.wake();
-}
-
-const char *notify_text(void) { return notify_active() ? note.text : NULL; }
-
-bool notify_active(void) { return note.text && app.now - note.at < M.NOTE_S; }
-
-void notify_draw(int w, int h, float scale)
-{
-    (void)h;
-    if (!notify_active())
-        return;
-    s = scale;
-    float t = (float)(app.now - note.at);
-    float a = smooth01(t / 0.3f) * smooth01((M.NOTE_S - t) / 0.4f);
-    const Text *tx = text_get(note.text, PX(PX_HINT), PX(NOTE_TEXT_W), 5, ALIGN_LEFT);
-    float nw = PX(NOTE_W), nh = fmaxf(PX(NOTE_H), tx->h + 2 * S(M.NOTE_TEXT_Y));
-    float x = roundf(w - S(1920 - M.NOTE_X)), y = roundf(PX(NOTE_Y));
-    const Tex *plate = asset_tex("notification.background");
-    if (plate)
-        draw_nine_patch(plate, x, y, nw, nh, S(plate->w / 3.0f), WHITE(a));
-    else
-        gfx_rect(x, y, nw, nh, (Color){0.10f, 0.11f, 0.13f, 0.82f * a});
-    if (note.icon)
-        image_draw_builtin(note.icon, x + S(55), y + S(55), PX(NOTE_ICON), WHITE(a), 0);
-    gfx_tex(&tx->tex, roundf(x + S(110) - tx->pad), roundf(y + S(M.NOTE_TEXT_Y) - tx->pad), tx->tex.w,
-            tx->tex.h, WHITE(a));
 }

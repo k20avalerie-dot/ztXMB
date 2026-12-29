@@ -33,9 +33,21 @@ void layer_arrange(struct output *o) {
 	}
 }
 
+static void order_overlay(struct layer *l) {
+	if (!l->output || l->wlr->current.layer != ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY) {
+		return;
+	}
+	if (!strcmp(l->wlr->namespace, SHELL_NAMESPACE)) {
+		wlr_scene_node_lower_to_bottom(&l->scene->tree->node);
+	} else {
+		wlr_scene_node_raise_to_top(&l->scene->tree->node);
+	}
+}
+
 static void on_map(struct wl_listener *listener, void *data) {
 	struct layer *l = wl_container_of(listener, l, map);
 	if (l->output) {
+		order_overlay(l);
 		layer_arrange(l->output);
 	}
 	focus_update(l->s);
@@ -61,7 +73,11 @@ static void on_commit(struct wl_listener *listener, void *data) {
 	}
 	if (st->committed & WLR_LAYER_SURFACE_V1_STATE_LAYER) {
 		wlr_scene_node_reparent(&l->scene->tree->node, l->s->layers[st->layer]);
-		wlr_scene_node_raise_to_top(&l->scene->tree->node);
+		if (st->layer == ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY) {
+			order_overlay(l);
+		} else {
+			wlr_scene_node_raise_to_top(&l->scene->tree->node);
+		}
 		wl_list_remove(&l->link);
 		wl_list_insert(&l->output->layers[st->layer], &l->link);
 	}
@@ -76,6 +92,9 @@ static void on_commit(struct wl_listener *listener, void *data) {
 		layer_arrange(l->output);
 	}
 	if (l->wlr->surface->mapped) {
+		if (st->layer == ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY) {
+			order_overlay(l);
+		}
 		focus_update(l->s);
 	}
 }

@@ -4,7 +4,7 @@
 #define ZRN_XMB_AUDIO_H
 #include <stdbool.h>
 
-typedef enum { SND_CURSOR, SND_CATEGORY, SND_DECIDE, SND_CANCEL, SND_OPTION, SND_BOOT, SND_BOOT_OLD, SND_GAMEBOOT, SND_COUNT } Sound;
+typedef enum { SND_CURSOR, SND_CATEGORY, SND_DECIDE, SND_CANCEL, SND_OPTION, SND_OK, SND_TROPHY, SND_BOOT, SND_BOOT_OLD, SND_GAMEBOOT, SND_COUNT } Sound;
 
 void audio_init(bool enabled);   /* false: never connects (tests) */
 void audio_set_muted(bool muted);

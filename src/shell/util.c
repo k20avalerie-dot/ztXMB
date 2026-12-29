@@ -7,6 +7,9 @@
 #include <string.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#endif
 
 /* ---- assets ----------------------------------------------------------- */
 
@@ -18,6 +21,60 @@ void asset_set_dir(const char *dir)
     asset_dir = g_strdup(dir);
 }
 
+#ifdef __APPLE__
+/* The folder with the program in it: XMB.app/Contents/MacOS, or that of the build. */
+static char *program_dir(void)
+{
+    char exe[4096];
+    uint32_t n = sizeof exe;
+    if (_NSGetExecutablePath(exe, &n) != 0)
+        return NULL;
+    char *real = g_canonicalize_filename(exe, NULL), *dir = g_path_get_dirname(real);
+    g_free(real);
+    return dir;
+}
+
+static const char *bundle_assets(void)
+{
+    static gsize once;
+    static char *dir;
+    if (g_once_init_enter(&once)) {
+        char *macos = program_dir();
+        if (macos)
+            dir = g_build_filename(macos, "..", "Resources", "assets", NULL);
+        g_free(macos);
+        g_once_init_leave(&once, 1);
+    }
+    return dir;
+}
+
+void mac_environment(void)
+{
+    char *dir = program_dir(), *tools = NULL, *fonts = NULL;
+    if (!g_getenv("LANG") && !g_getenv("LC_ALL") && !g_getenv("LC_CTYPE"))
+        g_setenv("LC_CTYPE", "UTF-8", TRUE); /* the Finder tells us nothing */
+    if (dir) {
+        fonts = g_build_filename(dir, "..", "Resources", "fonts.conf", NULL);
+        if (g_file_test(fonts, G_FILE_TEST_EXISTS))
+            g_setenv("FONTCONFIG_FILE", fonts, FALSE);
+        tools = g_build_filename(dir, "..", "Resources", "tools", NULL);
+        if (!g_file_test(tools, G_FILE_TEST_IS_DIR)) {
+            g_free(tools);
+            tools = g_strdup(dir); /* the build puts them there */
+        }
+    }
+    /* Without the developer tools /usr/bin/python3 only asks whether to install them. */
+    if (!g_file_test("/Library/Developer/CommandLineTools/usr/bin/python3", G_FILE_TEST_EXISTS) &&
+        !g_file_test("/Applications/Xcode.app/Contents/Developer/usr/bin/python3", G_FILE_TEST_EXISTS))
+        g_clear_pointer(&tools, g_free);
+    const char *old = g_getenv("PATH");
+    char *path = g_strjoin(":", old && *old ? old : "/usr/bin:/bin:/usr/sbin:/sbin", "/opt/homebrew/bin",
+                           "/usr/local/bin", tools, NULL);
+    g_setenv("PATH", path, TRUE);
+    g_free(path), g_free(tools), g_free(fonts), g_free(dir);
+}
+#endif
+
 char *asset_path(const char *rel)
 {
     if (asset_dir) {
@@ -28,7 +85,11 @@ char *asset_path(const char *rel)
         return NULL;
     }
     char *user = g_build_filename(g_get_user_data_dir(), "zrn-xmb", "assets", NULL);
+#ifdef __APPLE__
+    const char *dirs[] = {g_getenv("ZRN_XMB_ASSETS"), user, bundle_assets(), XMB_SOURCE_ASSETS};
+#else
     const char *dirs[] = {g_getenv("ZRN_XMB_ASSETS"), user, "/usr/share/zrn-xmb/assets"};
+#endif
     char *hit = NULL;
     for (unsigned i = 0; i < G_N_ELEMENTS(dirs) && !hit; i++) {
         if (!dirs[i] || !*dirs[i])

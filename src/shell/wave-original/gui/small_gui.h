@@ -8,6 +8,7 @@
 #include <EGL/egl.h>
 #include <GL/glcorearb.h>
 #include <QByteArray>
+#include <QRegularExpression>
 #include <QSize>
 #include <QString>
 #include <cmath>
@@ -95,7 +96,12 @@ public:
         GLint major = 0, minor = 0;
         glGetIntegerv(GL_MAJOR_VERSION, &major);
         glGetIntegerv(GL_MINOR_VERSION, &minor);
+        #ifdef __APPLE__
+        ::glPrimitiveRestartIndex(0xffff);
+        return major * 10 + minor >= 41;   // see lowerToGl41()
+#else
         return major * 10 + minor >= 42;
+#endif
     }
 };
 
@@ -178,6 +184,39 @@ private:
     float m_[16];
 };
 
+#ifdef __APPLE__
+// Apple's OpenGL ends at 4.1. The generated shaders need two things more: bindings in the
+// source, which QOpenGLShaderProgram sets instead, and the conversion of half floats.
+inline void lowerToGl41(QByteArray& source) {
+    source.replace("#version 430 core\n", R"(#version 410 core
+uint halfBits(float f) {   // rounds to the nearest, ties to even
+    uint b = floatBitsToUint(f), sign = (b >> 16) & 0x8000u, m = b & 0x7fffffu;
+    int e = int((b >> 23) & 255u), h = e - 112;
+    if (e == 255) return sign | 0x7c00u | (m != 0u ? 0x200u : 0u);
+    if (h >= 31) return sign | 0x7c00u;
+    uint drop = 13u;
+    if (h <= 0) {
+        if (h < -10) return sign;
+        m |= 0x800000u; drop = uint(14 - h); h = 0;
+    }
+    uint r = (uint(h) << 10) + (m >> drop), rest = m & ((1u << drop) - 1u), middle = 1u << (drop - 1u);
+    if (rest > middle || (rest == middle && (r & 1u) != 0u)) ++r;
+    return sign | r;
+}
+float halfValue(uint h) {
+    uint sign = (h & 0x8000u) << 16, e = (h >> 10) & 31u, m = h & 1023u;
+    if (e == 31u) return uintBitsToFloat(sign | 0x7f800000u | (m << 13));
+    if (e == 0u) { float v = float(m) / 16777216.0; return sign != 0u ? -v : v; }
+    return uintBitsToFloat(sign | ((e + 112u) << 23) | (m << 13));
+}
+uint packHalf2x16(vec2 v) { return halfBits(v.x) | (halfBits(v.y) << 16); }
+vec2 unpackHalf2x16(uint v) { return vec2(halfValue(v & 65535u), halfValue(v >> 16)); }
+)");
+    static const QRegularExpression block("layout\\(std140, *binding=\\d+\\)"), sampler("layout\\(binding=\\d+\\) *");
+    source = QString::fromUtf8(source).replace(block, "layout(std140)").replace(sampler, "").toUtf8();
+}
+#endif
+
 class QOpenGLShader { public: enum ShaderType { Vertex, Fragment }; };
 
 class QOpenGLShaderProgram {
@@ -187,7 +226,11 @@ public:
     QOpenGLShaderProgram& operator=(const QOpenGLShaderProgram&) = delete;
     ~QOpenGLShaderProgram() { if (program_) gl_.glDeleteProgram(program_); }
     bool addShaderFromSourceCode(QOpenGLShader::ShaderType type, QByteArray source) {
+#ifdef __APPLE__
+        lowerToGl41(source);
+#else
         source.replace("#version 430 core", "#version 420 core");
+#endif
         source_[type == QOpenGLShader::Fragment] = source;
         return true;
     }
@@ -197,6 +240,9 @@ public:
         std::string log;
         const bool ok = programs::link(program_, source_[0], source_[1], log);
         log_ = QString::fromStdString(log);
+#ifdef __APPLE__
+        if (ok) setBindings();
+#endif
         return ok;
     }
     bool bind() { gl_.glUseProgram(program_); return program_ != 0; }
@@ -205,6 +251,25 @@ public:
     void setUniformValue(int location, const QVector4D& v) { gl_.glUniform4f(location, v.x, v.y, v.z, v.w); }
     void setUniformValue(int location, const QVector2D& v) { gl_.glUniform2f(location, v.x, v.y); }
 private:
+#ifdef __APPLE__
+    // What the sources said with "binding=", which 4.1 does not know.
+    void setBindings() {
+        GLint linked = 0;
+        gl_.glGetProgramiv(program_, GL_LINK_STATUS, &linked);
+        if (!linked) return;   // only noted for later: see wave_programs.h
+        const char* const blocks[] = {"VertexConstants", "FragmentConstants"};
+        for (GLuint i = 0; i < 2; ++i)
+            if (const GLuint block = ::glGetUniformBlockIndex(program_, blocks[i]); block != GL_INVALID_INDEX)
+                ::glUniformBlockBinding(program_, block, i);
+        GLint before = 0;
+        gl_.glGetIntegerv(GL_CURRENT_PROGRAM, &before);
+        gl_.glUseProgram(program_);
+        for (int unit = 0; unit < 16; ++unit)
+            if (const int at = uniformLocation(QByteArray("tex" + QByteArray::number(unit)).constData()); at >= 0)
+                ::glUniform1i(at, unit);
+        gl_.glUseProgram(GLuint(before));
+    }
+#endif
     QOpenGLFunctions_4_3_Core gl_;
     GLuint program_ = 0;
     QByteArray source_[2];

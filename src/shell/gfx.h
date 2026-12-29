@@ -10,21 +10,26 @@
 typedef struct { GLuint id; int w, h; } Tex;
 typedef struct { float r, g, b, a; } Color; /* straight alpha */
 
+#ifndef __APPLE__
 /* Makes a context, desktop OpenGL if possible, and binds its API. surface is
  * EGL_WINDOW_BIT or EGL_PBUFFER_BIT. The same entry points (libGLESv2) serve both. */
 EGLContext gfx_context(EGLDisplay d, EGLint surface, EGLConfig *conf);
+#else
+bool gfx_offscreen(int w, int h);     /* a context that draws into a texture, for tests */
+#endif
 
 #define WHITE(alpha) ((Color){1, 1, 1, (alpha)})
 #define BLACK(alpha) ((Color){0, 0, 0, (alpha)})
 
 bool gfx_init(void);
-bool gfx_desktop(void);               /* OpenGL 4.2 core rather than OpenGL ES */
+bool gfx_desktop(void);               /* OpenGL 4.2 core (macOS: 4.1) rather than OpenGL ES */
 bool gfx_software(void);              /* no graphics chip behind it */
 /* Another OpenGL 4.2 context, for work on another thread; nothing is shared.
  * Made on the main thread, used and dropped on the other. */
 EGLContext gfx_second_context(void);
 bool gfx_use_context(EGLContext c);
 void gfx_drop_context(EGLContext c);
+void gfx_set_target(unsigned framebuffer); /* in place of the window */
 void gfx_restore(void);      /* after foreign drawing: our GL state, the window */
 void gfx_begin(int w, int h);
 void gfx_flush(void);

@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <xf86drm.h>
 #include <wlr/types/wlr_data_control_v1.h>
 #include <wlr/types/wlr_data_device.h>
 #include <wlr/types/wlr_ext_data_control_v1.h>
@@ -67,6 +68,20 @@ static void on_renderer_lost(struct wl_listener *l, void *data) {
 	wl_event_source_timer_update(s->renderer_timer, 1);
 }
 
+static bool want_explicit_sync(int drm_fd) {
+	const char *env = getenv("ZRN_EXPLICIT_SYNC");
+	if (env && *env) {
+		return !strcmp(env, "1");
+	}
+	drmVersionPtr v = drmGetVersion(drm_fd);
+	if (!v) {
+		return false;
+	}
+	bool nvidia = v->name && !strcmp(v->name, "nvidia-drm");
+	drmFreeVersion(v);
+	return nvidia;
+}
+
 static bool renderer_init(struct server *s) {
 	s->renderer = wlr_renderer_autocreate(s->backend);
 	if (!s->renderer) {
@@ -87,13 +102,16 @@ static bool renderer_init(struct server *s) {
 			wlr_scene_set_linux_dmabuf_v1(s->scene, dmabuf);
 		}
 	}
-	/* Explicit sync, without which NVIDIA shows stale or torn frames. */
+	/* Explicit sync, without which NVIDIA shows stale or torn frames.
+	 * On non-NVIDIA drivers (implicit sync), wlroots 0.20 + Chromium/Electron
+	 * can wedge frame presentation across full occlusion / Alt+Tab. */
 	int drm_fd = wlr_renderer_get_drm_fd(s->renderer);
 	if (drm_fd >= 0 && s->renderer->features.timeline &&
-			s->backend->features.timeline) {
+			s->backend->features.timeline && want_explicit_sync(drm_fd)) {
 		wlr_linux_drm_syncobj_manager_v1_create(s->display, 1, drm_fd);
+		wlr_log(WLR_INFO, "explicit sync enabled");
 	} else {
-		wlr_log(WLR_INFO, "no explicit sync on this renderer and backend");
+		wlr_log(WLR_INFO, "explicit sync disabled (using implicit sync)");
 	}
 	return true;
 }

@@ -11,6 +11,7 @@
 #include "media.h"
 #include "metrics.h"
 #include "notify.h"
+#include "nowplaying.h"
 #include "padmap.h"
 #include "settings.h"
 #include "wl.h"
@@ -40,7 +41,7 @@ static void add_media(Level *l, MediaKind k)
 }
 
 static void photo_populate(Level *l) { add_media(l, MEDIA_PHOTO); apps_add_folder(l, COL_PHOTO); }
-static void music_populate(Level *l) { add_media(l, MEDIA_MUSIC); apps_add_folder(l, COL_MUSIC); }
+static void music_populate(Level *l) { nowplaying_add_items(l); add_media(l, MEDIA_MUSIC); apps_add_folder(l, COL_MUSIC); }
 static void video_populate(Level *l) { add_media(l, MEDIA_VIDEO); apps_add_folder(l, COL_VIDEO); }
 
 static void net_populate(Level *l)
@@ -57,6 +58,8 @@ static gboolean every_second(void *unused)
     (void)unused;
     if (app.mode != MODE_HIDDEN && ++n % 5 == 0)
         status_poll();
+    if (app.mode != MODE_HIDDEN)
+        nowplaying_tick();
     power_tick();
     return G_SOURCE_CONTINUE;
 }
@@ -84,6 +87,9 @@ static void look_at(WaveLook *k, int w, int h)
     }
     if (theme.background == BG_PICTURE)
         k->picture = image_wallpaper(theme.picture, MAX(w, h));
+    bool auto_on = theme.visualizer_auto && nowplaying_is_playing();
+    k->earth = theme.background == BG_EARTH || (auto_on && theme.visualizer_auto_earth);
+    k->canyon = !k->earth && (theme.background == BG_CANYON || (auto_on && !theme.visualizer_auto_earth));
 }
 
 bool scene_init(bool boot)
@@ -115,6 +121,8 @@ bool scene_init(bool boot)
     audio_set_muted(!config_int("sounds", 1));
     boot_init(boot);
     drives_init();
+    notify_init();
+    nowplaying_init();
     update_init();
     setup_init();
     g_timeout_add_seconds(1, every_second, NULL);

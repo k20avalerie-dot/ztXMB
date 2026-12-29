@@ -27,6 +27,18 @@ the whole system.
 
 or as an Arch package with `install/PKGBUILD`. The ISO is made by `iso/build.sh`.
 
+### macOS (Apple silicon)
+Only the menu, as a program of its own: wave, sounds, start-up, keyboard, mouse,
+controllers, photos, music, videos and files. It starts the Mac's applications, the
+games of Steam, and discs in RPCS3, PCSX2, DuckStation and Dolphin. No Store or compositor.
+
+    brew install meson ninja pkgconf qtbase sdl3 sse2neon pango librsvg jpeg-turbo
+    meson setup build && meson compile -C build
+    build/src/shell/zrn-xmb-shell
+
+`tools/mac-app` makes `build/XMB.app`, which needs no Homebrew.
+`--windowed` starts it in a window, Cmd+F switches, Cmd+Q quits. See `docs/macos.md`.
+
 ## Folders
 | | |
 |---|---|

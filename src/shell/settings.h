@@ -30,13 +30,17 @@ void power_populate(Level *l);
 void power_tick(void);                 /* once a second from the main timer */
 
 /* Theme state used by the renderer. */
-typedef enum { BG_WAVE, BG_PICTURE } Background;
+typedef enum { BG_WAVE, BG_PICTURE, BG_CANYON, BG_EARTH } Background;
 typedef struct {
     int month;              /* 0 = month of the clock, 1..12 fixed */
     bool own_colour;        /* r, g, b instead of a month */
     float r, g, b;
     Background background;
     char *picture;
+    char *canyon_preset;
+    char *earth_view;
+    bool visualizer_auto;   /* switch to visualizer whenever MPRIS music is playing */
+    bool visualizer_auto_earth; /* false = Canyon, true = Earth */
 } Theme;
 extern Theme theme;
 void theme_load(void);

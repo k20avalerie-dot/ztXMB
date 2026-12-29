@@ -3,6 +3,7 @@
 #include "boot.h"
 #include "gamepad.h"
 #include "notify.h"
+#include "pages.h"
 #include "scene.h"
 #include "ui_state.h"
 #include "util.h"
@@ -37,6 +38,7 @@ typedef struct {
     int w, h;                /* logical size */
     int set_layer, set_kbd;  /* last values sent, -1 = none */
     bool set_opaque;
+    bool set_passthrough;
 } Out;
 
 static struct {
@@ -127,6 +129,15 @@ static bool apply_state(Out *o)
         if (r)
             wl_region_destroy(r);
         o->set_opaque = opaque;
+        changed = true;
+    }
+    bool passthrough = app.mode == MODE_HIDDEN;
+    if (o->set_passthrough != passthrough) {
+        struct wl_region *r = passthrough ? wl_compositor_create_region(C.compositor) : NULL;
+        wl_surface_set_input_region(o->surface, r);
+        if (r)
+            wl_region_destroy(r);
+        o->set_passthrough = passthrough;
         changed = true;
     }
     return changed;
@@ -316,6 +327,7 @@ static void out_surface(Out *o)
         return;
     o->set_layer = o->set_kbd = -1;
     o->set_opaque = false;
+    o->set_passthrough = false;
     o->surface = wl_compositor_create_surface(C.compositor);
     bool over = menu_out(o) && app.mode == MODE_OVERLAY;
     o->layer = zwlr_layer_shell_v1_get_layer_surface(C.shell, o->surface, o->output,
@@ -418,8 +430,21 @@ static Button button_of(xkb_keysym_t k)
 static bool key_send(uint32_t key, bool repeat)
 {
     xkb_keysym_t k = xkb_state_key_get_one_sym(C.state, key + 8);
+    if (app.hints != HINT_KEYS) {
+        app.hints = HINT_KEYS; /* physical keyboard touched: auto-hide OSK */
+        wake_soon();
+    }
     Button b = button_of(k);
     if (!scene_typing()) {
+        if (!repeat && (k == XKB_KEY_slash || k == XKB_KEY_XF86Search ||
+                        ((xkb_state_mod_name_is_active(C.state, XKB_MOD_NAME_CTRL, XKB_STATE_MODS_EFFECTIVE) > 0) &&
+                         (k == XKB_KEY_f || k == XKB_KEY_F || k == XKB_KEY_k || k == XKB_KEY_K)))) {
+            if (app.mode != MODE_HIDDEN) {
+                search_show();
+                wake_soon();
+                return true;
+            }
+        }
         if (b != B_NONE)
             scene_button(b, repeat);
         return b != B_NONE;
@@ -853,8 +878,32 @@ static void mgr_tiles_changed(void *d, struct zrn_xmb_manager_v1 *m)
     }
 }
 
+static struct { void (*cb)(bool found, void *user); void *user; } focus_req;
+
+static void mgr_focus_result(void *d, struct zrn_xmb_manager_v1 *m, uint32_t found)
+{
+    (void)d, (void)m;
+    if (focus_req.cb) {
+        void (*cb)(bool, void *) = focus_req.cb;
+        void *user = focus_req.user;
+        focus_req.cb = NULL;
+        focus_req.user = NULL;
+        cb(found != 0, user);
+    }
+}
+
+static bool focus_matching_req(const char *wm_class, const char *id, void (*cb)(bool found, void *user), void *user)
+{
+    if (!C.manager || zrn_xmb_manager_v1_get_version(C.manager) < 3)
+        return false;
+    focus_req.cb = cb;
+    focus_req.user = user;
+    zrn_xmb_manager_v1_focus_matching(C.manager, wm_class ? wm_class : "", id ? id : "");
+    return true;
+}
+
 static const struct zrn_xmb_manager_v1_listener mgr_listener =
-    {mgr_toggle, mgr_state, mgr_app_info, mgr_apps_done, mgr_output_info, mgr_outputs_done,
+    {mgr_toggle, mgr_state, mgr_focus_result, mgr_app_info, mgr_apps_done, mgr_output_info, mgr_outputs_done,
      mgr_secondary, mgr_secondaries_done, mgr_tiles_changed,
      mgr_primary_info, mgr_display_changed};
 
@@ -1021,6 +1070,7 @@ int wl_run(bool boot)
     app.wake = wake_soon;
     app.close_active = close_active;
     app.quit_session = quit_session;
+    app.focus_matching = focus_matching_req;
     gamepad_init();
     if (!scene_init(boot))
         return 1;

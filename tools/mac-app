@@ -1,0 +1,115 @@
+#!/bin/bash
+# Makes XMB.app: the menu with all its libraries, so that it needs no Homebrew.
+#   tools/mac-app [--with-assets] [OUTPUT_DIR]      default: build/
+# --with-assets puts assets-extracted/ in. That is Sony's: only for yourself, do not
+# pass such an application on. Without it the application looks for the assets in
+# ~/.local/share/zrn-xmb/assets, then in the source it was built from.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+assets=
+[ "${1:-}" = --with-assets ] && { assets=1; shift; }
+out=${1:-build}
+mkdir -p "$out"
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+[ -f build/build.ninja ] || meson setup build
+ninja -C build
+
+app=$work/XMB.app c=$work/XMB.app/Contents
+mkdir -p "$c"/{MacOS,Frameworks,Resources/tools}
+cp build/src/shell/zrn-xmb-shell "$c/MacOS/XMB"
+cp games/zrn-games games/zrn-files games/zrn_media.py "$c/Resources/tools/"
+cp LICENSE "$c/Resources/"
+[ -z "$assets" ] || cp -R assets-extracted "$c/Resources/assets"
+
+# ---- libraries: every one that is not the system's, and what those need ----
+needs() { otool -L "$1" | awk 'NR > 1 { print $1 }' | grep -Ev '^(/usr/lib/|/System/)' || true; }
+rpaths() { otool -l "$1" | awk '/LC_RPATH/ { r = 1 } r && $1 == "path" { print $2; r = 0 }'; }
+find_lib() { # NAME USER: where a library is that USER (its original place) names
+  local dir name=${1#@*/} r
+  dir=$(dirname "$2")
+  case $1 in
+    /*) echo "$1"; return ;;
+    @loader_path/*) [ -e "$dir/$name" ] && { echo "$dir/$name"; return; } ;;
+  esac
+  for r in $(rpaths "$2") "$(brew --prefix)/lib"; do
+    r=${r/@loader_path/$dir}
+    [ -e "$r/$name" ] && { echo "$r/$name"; return; }
+  done
+  echo "mac-app: $2 needs $1, which is not there" >&2
+  return 1
+}
+bundle() { # COPY ORIGINAL
+  local lib from file
+  for lib in $(needs "$1"); do
+    file=$(basename "$lib")
+    [ "$file" = "$(basename "$2")" ] && continue
+    if [ ! -e "$c/Frameworks/$file" ]; then
+      from=$(realpath "$(find_lib "$lib" "$(realpath "$2")")")
+      cp "$from" "$c/Frameworks/$file"
+      chmod u+w "$c/Frameworks/$file"
+      install_name_tool -id "@rpath/$file" "$c/Frameworks/$file" 2>/dev/null
+      bundle "$c/Frameworks/$file" "$from"
+    fi
+    install_name_tool -change "$lib" "@rpath/$file" "$1" 2>/dev/null
+  done
+}
+bundle "$c/MacOS/XMB" build/src/shell/zrn-xmb-shell
+for f in "$c/MacOS/XMB" "$c"/Frameworks/*; do
+  for r in $(rpaths "$f"); do install_name_tool -delete_rpath "$r" "$f" 2>/dev/null || true; done
+done
+install_name_tool -add_rpath @executable_path/../Frameworks "$c/MacOS/XMB" 2>/dev/null
+
+# ---- fonts, icon, description ----
+cat > "$c/Resources/fonts.conf" <<'X'
+<?xml version="1.0"?>
+<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
+<fontconfig>
+  <dir>/System/Library/Fonts</dir>
+  <dir>/Library/Fonts</dir>
+  <dir>~/Library/Fonts</dir>
+  <cachedir prefix="xdg">fontconfig</cachedir>
+</fontconfig>
+X
+mkdir "$work/XMB.iconset"
+for s in 16 32 128 256 512; do
+  rsvg-convert -w $s -h $s tools/mac/icon.svg -o "$work/XMB.iconset/icon_${s}x$s.png"
+  rsvg-convert -w $((s * 2)) -h $((s * 2)) tools/mac/icon.svg -o "$work/XMB.iconset/icon_${s}x$s@2x.png"
+done
+iconutil -c icns "$work/XMB.iconset" -o "$c/Resources/XMB.icns"
+version=$(build/src/shell/zrn-xmb-shell --version | awk '{ print $2 }')
+# Homebrew's libraries are made for the system they were installed on.
+least=$(for f in "$c/MacOS/XMB" "$c"/Frameworks/*; do otool -l "$f" | awk '$1 == "minos" { print $2 }'; done | sort -V | tail -1)
+cat > "$c/Info.plist" <<X
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>CFBundleName</key><string>XMB</string>
+  <key>CFBundleIdentifier</key><string>org.ztxmb.xmb</string>
+  <key>CFBundleExecutable</key><string>XMB</string>
+  <key>CFBundleIconFile</key><string>XMB</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>$version</string>
+  <key>CFBundleVersion</key><string>$version</string>
+  <key>LSMinimumSystemVersion</key><string>$least</string>
+  <key>LSApplicationCategoryType</key><string>public.app-category.entertainment</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSDesktopFolderUsageDescription</key><string>To show the files on your desktop.</string>
+  <key>NSDocumentsFolderUsageDescription</key><string>To show the files in your documents.</string>
+  <key>NSDownloadsFolderUsageDescription</key><string>To show the files in your downloads.</string>
+  <key>NSRemovableVolumesUsageDescription</key><string>To show the files on external drives.</string>
+</dict></plist>
+X
+
+# ---- signature: for this Mac only, not Apple's ----
+for f in "$c"/Frameworks/*; do codesign --force --sign - "$f" 2>/dev/null; done
+codesign --force --sign - "$app" 2>/dev/null
+codesign --verify --strict "$app"
+if otool -L "$c/MacOS/XMB" "$c"/Frameworks/* | grep -E '^\s+(/opt/|/usr/local/|@loader_path)'; then
+  echo "mac-app: libraries from outside are left" >&2
+  exit 1
+fi
+rm -rf "$out/XMB.app"
+mv "$app" "$out/XMB.app"
+echo "$out/XMB.app: $(du -sh "$out/XMB.app" | cut -f1), macOS $least or later, $(uname -m)"

@@ -20,7 +20,9 @@
 #include "ui_state.h"
 #include "util.h"
 #include <EGL/egl.h>
+#ifndef __APPLE__
 #include <EGL/eglext.h>
+#endif
 #include <cairo.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -30,6 +32,9 @@ static const OffscreenOptions *O;
 static double t;
 static bool sync_on = true, bare;
 
+#ifdef __APPLE__
+static bool egl_start(void) { return gfx_offscreen(O->w, O->h); }
+#else
 /* The first graphics card that works, for drivers without the platform below. */
 static EGLDisplay device_display(void)
 {
@@ -64,6 +69,7 @@ static bool egl_start(void)
     EGLSurface s = c != EGL_NO_CONTEXT ? eglCreatePbufferSurface(d, conf, size) : EGL_NO_SURFACE;
     return c != EGL_NO_CONTEXT && eglMakeCurrent(d, s, s, c);
 }
+#endif
 
 static bool quick, wanted; /* quick: only pictures are drawn, for slow machines */
 

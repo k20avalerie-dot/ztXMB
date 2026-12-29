@@ -171,6 +171,8 @@ static void act_return(Item *it)
     if (app.active_output && *app.active_output && primary && *primary &&
         strcmp(app.active_output, primary))
         app_set_mode(MODE_HOME);
+    else if (app.return_to_app)
+        app.return_to_app();
     else
         app_set_mode(MODE_HIDDEN);
 }

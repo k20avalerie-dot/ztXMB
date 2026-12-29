@@ -2,6 +2,9 @@
  * there is no PipeWire), key tone, start-up sound. */
 #include "audio.h"
 #include "settings.h"
+#ifdef __APPLE__
+#include "sound_mac.h"
+#endif
 #include "util.h"
 #include <math.h>
 #include <stdlib.h>
@@ -24,6 +27,53 @@ static void sink_free(void *p)
     g_free(p);
 }
 
+
+#ifdef __APPLE__
+static void add_sink(int id, const char *name, bool current)
+{
+    Sink *k = g_new(Sink, 1);
+    *k = (Sink){id, g_strdup(name), current};
+    g_ptr_array_add(A.sinks, k);
+}
+
+static void read_device(void)
+{
+    A.known = sound_mac_get(&A.volume, &A.muted);
+    if (A.sinks)
+        g_ptr_array_free(A.sinks, TRUE);
+    A.sinks = g_ptr_array_new_with_free_func(sink_free);
+    sound_mac_outputs(add_sink);
+}
+
+void sound_refresh(void) { ui_rebuild("set:sound"); } /* it reads, see sound_populate() */
+
+static void set_volume(const char *arg, int v)
+{
+    (void)arg;
+    char text[16];
+    g_snprintf(text, sizeof text, "%d%%", v);
+    A.volume = v;
+    if (!proc_pretend(ARGV("volume", text)))
+        sound_mac_set(v);
+    ui_rebuild("set:sound");
+}
+
+static void set_mute(const char *arg, int on)
+{
+    (void)arg;
+    if (!proc_pretend(ARGV("mute", on ? "1" : "0")))
+        sound_mac_mute(on);
+    sound_refresh();
+}
+
+static void set_sink(const char *id, int n)
+{
+    (void)n;
+    if (!proc_pretend(ARGV("output", id)))
+        sound_mac_choose(atoi(id));
+    sound_refresh();
+}
+#else
 /* pactl: "Volume: front-left: 65536 / 100% ..." + "Mute: yes/no" */
 static void got_volume_pactl(bool ok, const char *out, void *u)
 {
@@ -179,8 +229,6 @@ static void set_volume(const char *arg, int v)
         send_volume();
 }
 
-static void act_volume(Item *it) { panel_slider(it->title, "sound", MIN(A.volume, 100), 0, 5, set_volume); }
-
 static void changed(bool ok, const char *out, void *u)
 {
     (void)ok, (void)out, (void)u;
@@ -196,14 +244,6 @@ static void set_mute(const char *arg, int on)
         proc_change(ARGV("wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", on ? "1" : "0"), 4000, changed, NULL);
 }
 
-static void act_mute(Item *it)
-{
-    panel_begin(it->title);
-    panel_add(SYS("msg_on", "On"), A.muted, set_mute, NULL, 1);
-    panel_add(SYS("msg_off", "Off"), !A.muted, set_mute, NULL, 0);
-    panel_show();
-}
-
 static void set_sink(const char *id, int n)
 {
     (void)n;
@@ -211,6 +251,18 @@ static void set_sink(const char *id, int n)
         proc_change(ARGV("pactl", "set-default-sink", id), 4000, changed, NULL);
     else
         proc_change(ARGV("wpctl", "set-default", id), 4000, changed, NULL);
+}
+
+#endif
+
+static void act_volume(Item *it) { panel_slider(it->title, "sound", MIN(A.volume, 100), 0, 5, set_volume); }
+
+static void act_mute(Item *it)
+{
+    panel_begin(it->title);
+    panel_add(SYS("msg_on", "On"), A.muted, set_mute, NULL, 1);
+    panel_add(SYS("msg_off", "Off"), !A.muted, set_mute, NULL, 0);
+    panel_show();
 }
 
 static void act_sink(Item *it)
@@ -268,6 +320,9 @@ static void act_boot(Item *it)
 
 void sound_populate(Level *l)
 {
+#ifdef __APPLE__
+    read_device(); /* takes no time, so the cursor starts on the first row */
+#endif
     if (A.known) {
         char v[16];
         g_snprintf(v, sizeof v, "%d%%", A.volume);

@@ -17,7 +17,7 @@
   zrn-games choose                  add or remove what stdin says, JSON lines
 Systems: ps3 ps2 ps1 gc wii windows. Games: ~/Games/<System>, BIOS: ~/Games/BIOS.
 """
-import ctypes, fcntl, gzip, hashlib, json, os, re, resource, select, shlex, shutil, signal, socket, struct, \
+import ctypes, fcntl, gzip, hashlib, json, os, plistlib, re, resource, select, shlex, shutil, signal, socket, struct, \
     subprocess, sys, tempfile, threading, time, zipfile, zlib
 from contextlib import contextmanager
 from pathlib import Path
@@ -33,6 +33,7 @@ for _d in (_here, _here + "/../games", "/usr/share/zrn-xmb"):
 from zrn_media import Media
 
 HOME = Path.home()
+MAC = sys.platform == "darwin"  # no Proton, no zrn-padmap, no journal; the emulators are applications
 
 
 def xdg(var, default):
@@ -43,13 +44,13 @@ def xdg(var, default):
 CONFIG, SHARE = xdg("XDG_CONFIG_HOME", ".config"), xdg("XDG_DATA_HOME", ".local/share")
 CACHE = xdg("XDG_CACHE_HOME", ".cache") / "zrn-xmb"
 DATA = SHARE / "zrn-xmb"
-RUN = Path(os.environ.get("XDG_RUNTIME_DIR") or "/tmp") / "zrn-games"
+RUN = Path(os.environ.get("XDG_RUNTIME_DIR") or MAC and os.environ.get("TMPDIR") or "/tmp") / "zrn-games"
 GAMES = Path(os.environ.get("ZRN_GAMES_DIR") or HOME / "Games")
 BIOS = GAMES / "BIOS"
 EMU = Path(os.environ.get("ZRN_EMU_ROOT") or "/opt/zrn-emu")
 DB = DATA / "emu-games.json"
 WINDOWS_DB = DATA / "games.json"  # zrn-proton's
-MEDIA = Path(os.environ.get("ZRN_MEDIA_DIR") or f"/run/media/{HOME.name}")
+MEDIA = Path(os.environ.get("ZRN_MEDIA_DIR") or ("/Volumes" if MAC else f"/run/media/{HOME.name}"))
 INDEX = Path(os.environ.get("ZRN_GAME_INDEX") or "/usr/share/zrn-xmb/pc-games.tsv.gz")
 GAME_SETTINGS = DATA / "game-settings.json"
 STATE = DATA / "emu-config.json"  # digests of the pad files we wrote ourselves
@@ -66,6 +67,12 @@ SYSTEMS = {
     "wii": ("Wii", "Wii", GC_EXT, (None, "dolphin-emu"), "Dolphin"),
     "windows": ("Windows", "Windows", {".exe", ".msi"}, (None, "zrn-proton"), "Proton"),
 }
+
+
+# Bundle identifiers and usual names of the emulators' applications on macOS
+MAC_APPS = {"ps3": ("net.rpcs3.rpcs3", "RPCS3"), "ps2": ("net.pcsx2.pcsx2", "PCSX2"),
+            "ps1": ("com.github.stenzek.duckstation", "DuckStation"),
+            "gc": ("org.dolphin-emu.dolphin", "Dolphin"), "wii": ("org.dolphin-emu.dolphin", "Dolphin")}
 
 
 class Problem(Exception):
@@ -578,6 +585,36 @@ def ps3_info(path):
 
 TITLES = {"ps2": ("pcsx2", "GameIndex.yaml"), "ps1": ("duckstation", "gamedb.yaml")}
 _title_path, _title_data = {}, {}
+_mac_apps = {}
+
+
+def mac_app(system):
+    """(folder, program) of the emulator's application, or None. PCSX2 has its version in the name."""
+    bundle, name = MAC_APPS.get(system, (None, None))
+    if bundle and bundle not in _mac_apps:
+        _mac_apps[bundle] = None
+        tops = os.environ.get("ZRN_APPS_DIRS")
+        for top in tops.split(":") if tops else ["/Applications", str(HOME / "Applications")]:
+            for app in sorted(Path(top).glob(f"{name}*.app"), reverse=True):
+                try:
+                    info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
+                    program = app / "Contents/MacOS" / info["CFBundleExecutable"]
+                except (OSError, ValueError, KeyError, TypeError, plistlib.InvalidFileException):
+                    continue
+                if str(info.get("CFBundleIdentifier")).lower() == bundle.lower() and os.access(program, os.X_OK):
+                    _mac_apps[bundle] = app, program
+                    return _mac_apps[bundle]
+    return _mac_apps.get(bundle)
+
+
+def settings_dir(system):
+    """The folder in which the emulator keeps everything"""
+    if MAC:
+        name = {"ps3": "rpcs3", "ps2": "PCSX2", "ps1": "DuckStation"}.get(system, "Dolphin")
+        return HOME / "Library/Application Support" / name
+    if system == "ps1":
+        return xdg("XDG_CONFIG_HOME", ".local/share") / "duckstation"
+    return CONFIG / {"ps3": "rpcs3", "ps2": "PCSX2"}.get(system, "dolphin-emu")
 
 
 def title_list(system):
@@ -585,8 +622,12 @@ def title_list(system):
     if system not in _title_path:
         _title_path[system] = (None, 0)
         folder, name = TITLES.get(system, ("", ""))
-        for sub in ("usr/bin", "usr/share", "usr/share/duckstation", "usr", ".") if folder else ():
-            p = EMU / folder / sub / "resources" / name
+        places = [EMU / folder / sub / "resources" / name
+                  for sub in ("usr/bin", "usr/share", "usr/share/duckstation", "usr", ".")] if folder else []
+        if MAC and folder and mac_app(system):
+            top = mac_app(system)[0] / "Contents/Resources"
+            places = [top / name, top / "resources" / name]
+        for p in places:
             try:
                 _title_path[system] = (p, p.stat().st_mtime_ns)
                 break
@@ -685,7 +726,7 @@ def files_below(top, exts, depth=4):
 
 def rpcs3_dir(which):
     """Where RPCS3 keeps dev_hdd0 or dev_flash; the user may have moved them"""
-    root = CONFIG / "rpcs3"
+    root = settings_dir("ps3")
     try:
         text = (root / "vfs.yml").read_text("utf-8", "surrogateescape")
         m = re.search(rf"^/{which}/:\s*\"?(.+?)\"?\s*$", text, re.M)
@@ -824,6 +865,9 @@ def find(gid):
 
 def emulator(system):
     """The command that starts the emulator, or None"""
+    if MAC:
+        app = mac_app(system)
+        return [str(app[1])] if app else None
     folder, program = SYSTEMS[system][3]
     if folder and os.access(EMU / folder / "AppRun", os.X_OK):
         return [str(EMU / folder / "AppRun")]
@@ -964,7 +1008,7 @@ def why_not(system):
 
 SDL_NAMES = r"""
 import ctypes, json, sys
-s = ctypes.CDLL("libSDL3.so.0")
+s = ctypes.CDLL(sys.argv[1])
 s.SDL_GetGamepads.restype = ctypes.POINTER(ctypes.c_uint32)
 s.SDL_GetGamepadNameForID.restype = ctypes.c_char_p
 if not s.SDL_Init(0x2000): sys.exit(1)
@@ -977,8 +1021,14 @@ print(json.dumps([(s.SDL_GetGamepadNameForID(g[i]) or b"").decode("utf-8", "repl
 def sdl_pads():
     """The names SDL gives to the connected real pads. The emulators ask SDL too,
     so they are the right ones. In a process of its own: a library may crash."""
+    library = "libSDL3.so.0"
+    if MAC:  # beside us in the application, else Homebrew's
+        places = [_here + "/../../Frameworks", "/opt/homebrew/lib", "/usr/local/lib"]
+        library = next((p + "/libSDL3.0.dylib" for p in places if os.path.exists(p + "/libSDL3.0.dylib")), None)
+        if not library:
+            return []
     try:
-        r = subprocess.run([sys.executable, "-I", "-c", SDL_NAMES], capture_output=True, timeout=8)
+        r = subprocess.run([sys.executable, "-I", "-c", SDL_NAMES, library], capture_output=True, timeout=8)
         names = json.loads(r.stdout)
     except (OSError, ValueError, subprocess.TimeoutExpired):
         return []
@@ -1036,7 +1086,7 @@ def pcsx2_ini():
         ("Folders", [("Bios", BIOS)]),
         ("Filenames", [("BIOS", "")]),
         ("GameList", [("RecursivePaths", GAMES / "PS2")]),
-        ("EmuCore/GS", [("Renderer", 14), ("upscale_multiplier", 3 if tall_screen() else 2)]),
+        ("EmuCore/GS", [("Renderer", -1 if MAC else 14), ("upscale_multiplier", 3 if tall_screen() else 2)]),
         ("InputSources", [("Keyboard", "true"), ("Mouse", "true"), ("SDL", "true"),
                           ("SDLControllerEnhancedMode", "true")]),
         ("Hotkeys", [("ToggleFullscreen", "Keyboard/Alt & Keyboard/Return"), ("OpenPauseMenu", "Keyboard/Escape"),
@@ -1053,7 +1103,7 @@ def duckstation_ini():
         ("AutoUpdater", [("CheckAtStartup", "false")]),
         ("BIOS", [("SearchDirectory", BIOS)]),
         ("GameList", [("RecursivePaths", GAMES / "PS1")]),
-        ("GPU", [("Renderer", "Vulkan"), ("ResolutionScale", 5 if tall_screen() else 4)]),
+        ("GPU", [("Renderer", "Automatic" if MAC else "Vulkan"), ("ResolutionScale", 5 if tall_screen() else 4)]),
         ("InputSources", [("Keyboard", "true"), ("Pointer", "true"), ("SDL", "true"),
                           ("SDLControllerEnhancedMode", "true")]),
         ("Hotkeys", [("OpenPauseMenu", "Keyboard/Escape")]),
@@ -1067,7 +1117,7 @@ def dolphin_ini():
     return ini([
         ("General", [("ISOPaths", 2), ("ISOPath0", GAMES / "GameCube"), ("ISOPath1", GAMES / "Wii"),
                      ("RecursiveISOPaths", "True")]),
-        ("Core", [("GFXBackend", "Vulkan"), ("SIDevice0", 6)]),
+        ("Core", [("GFXBackend", "Metal" if MAC else "Vulkan"), ("SIDevice0", 6)]),
         ("Display", [("Fullscreen", "True"), ("DisableScreenSaver", "True")]),
         ("Interface", [("ConfirmStop", "False"), ("UsePanicHandlers", "False")]),
         ("Analytics", [("PermissionAsked", "True"), ("Enabled", "False")]),
@@ -1086,7 +1136,7 @@ def dolphin_gfx():
 def dolphin_section(name, first, keys, pads):
     """Every control listens to every pad. SDL/N/NAME: N counts pads of one name."""
     devs, count = [], {}
-    for pad in [VIRTUAL] + pads:
+    for pad in pads if MAC and pads else [VIRTUAL] + pads:
         n = count[pad] = count.get(pad, -1) + 1
         devs.append(f"SDL/{n}/{pad}")
     return ini([(name, first + [("Device", devs[0])] +
@@ -1234,13 +1284,13 @@ class Settings:
 
     def __init__(self, system):
         if system == "ps2":
-            self.root, self.file = CONFIG / "PCSX2", "inis/PCSX2.ini"
+            self.root, self.file = settings_dir("ps2"), "inis/PCSX2.ini"
             self.folder = ("Folders", "Bios")
             self.keys = {r: ("Filenames", "BIOS") for r in REGIONS}
             self.dirs = ("snaps sstates memcards logs cheats patches covers gamesettings resources cache textures "
                          "inputprofiles videos inis/debuggerlayouts inis/debuggersettings").split()
         else:
-            self.root, self.file = xdg("XDG_CONFIG_HOME", ".local/share") / "duckstation", "settings.ini"
+            self.root, self.file = settings_dir("ps1"), "settings.ini"
             self.folder = ("BIOS", "SearchDirectory")
             self.keys = {"usa": ("BIOS", "PathNTSCU"), "europe": ("BIOS", "PathPAL"), "japan": ("BIOS", "PathNTSCJ")}
             self.dirs = ("cache cheats covers gameicons gamesettings inputprofiles memcards resources patches "
@@ -1299,12 +1349,14 @@ class PrivateSettings:
             write(root / s.file, text)
             write(self.base / "before.ini", text)
             write(self.base / "system", system)
-            if system == "ps1":  # the rest of the folder that XDG_CONFIG_HOME names
+            if system == "ps1" and not MAC:  # the rest of the folder that XDG_CONFIG_HOME names
                 for e in CONFIG.iterdir() if CONFIG.is_dir() else []:
                     if not os.path.lexists(self.base / e.name):
                         (self.base / e.name).symlink_to(e)
         self.args = ["-datapath", str(self.base)] if system == "ps2" else []
         self.env = {"XDG_CONFIG_HOME": str(self.base)} if system == "ps1" else {}
+        if system == "ps1" and MAC:
+            self.args, self.env = ["-dataroot", str(root)], {}
 
     @staticmethod
     @contextmanager
@@ -1389,16 +1441,16 @@ def choose_bios(game):
 
 
 def configure(system, profile="gamepad"):
-    for d in [s[1] for s in SYSTEMS.values()] + ["BIOS"]:
+    for d in [s[1] for k, s in SYSTEMS.items() if not (MAC and k == "windows")] + ["BIOS"]:
         (GAMES / d).mkdir(parents=True, exist_ok=True)
     if system == "ps2":
-        write_once(CONFIG / "PCSX2/inis/PCSX2.ini", pcsx2_ini())
+        write_once(settings_dir("ps2") / "inis/PCSX2.ini", pcsx2_ini())
         name_bios("ps2")
     elif system == "ps1":
-        write_once(xdg("XDG_CONFIG_HOME", ".local/share") / "duckstation/settings.ini", duckstation_ini())
+        write_once(settings_dir("ps1") / "settings.ini", duckstation_ini())
         name_bios("ps1")
     elif system == "ps3":
-        root = CONFIG / "rpcs3"
+        root = settings_dir("ps3")
         write_once(root / "config.yml", rpcs3_yml())
         write_once(root / "GuiConfigs/CurrentSettings.ini", RPCS3_GUI)
         real = sdl_pads()
@@ -1406,7 +1458,7 @@ def configure(system, profile="gamepad"):
                    rpcs3_pads(real if real and profile == "none" else [VIRTUAL] + real))
     elif system in ("gc", "wii"):
         old = HOME / ".dolphin-emu"
-        root = old / "Config" if old.is_dir() else CONFIG / "dolphin-emu"
+        root = settings_dir(system) / "Config" if MAC else old / "Config" if old.is_dir() else settings_dir(system)
         write_once(root / "Dolphin.ini", dolphin_ini())
         write_once(root / "GFX.ini", dolphin_gfx())
         real = sdl_pads()
@@ -1577,7 +1629,7 @@ def rpcs3_changes(gid):
     if not changes:
         return []
     try:
-        text = (CONFIG / "rpcs3/config.yml").read_text("utf-8")
+        text = (settings_dir("ps3") / "config.yml").read_text("utf-8")
     except (OSError, ValueError):
         text = rpcs3_yml()
     path = CACHE / "rpcs3" / f"{gid}.yml"
@@ -1603,8 +1655,18 @@ def stat_of(pid):
     return t[t.index("(") + 1:t.rindex(")")], t[t.rindex(")") + 1:].split()
 
 
+def ps(*what):
+    try:
+        r = subprocess.run(["/bin/ps", *what], capture_output=True, timeout=10, env={"LC_ALL": "C"})
+        return r.stdout.decode("utf-8", "replace").splitlines()
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+
+
 def start_time(pid):
     """Tells a process from a later one with the same number"""
+    if MAC:
+        return "_".join("".join(ps("-o", "lstart=", "-p", str(pid))).split()) or None
     try:
         return stat_of(pid)[1][19]
     except (OSError, ValueError, IndexError):
@@ -1624,7 +1686,11 @@ def running(gid):
 def descendants(top):
     """[(pid, name)] of all living processes below top"""
     children = {}
-    for p in os.listdir("/proc"):
+    for line in ps("-axo", "pid=,ppid=,stat=,comm=") if MAC else ():
+        pid, parent, state, name = (line.split(None, 3) + [""])[:4]
+        if name != "/bin/ps":
+            children.setdefault(int(parent), []).append((int(pid), os.path.basename(name), state[0]))
+    for p in () if MAC else os.listdir("/proc"):
         if p.isdigit():
             try:
                 name, f = stat_of(p)
@@ -1884,7 +1950,7 @@ class Stop(BaseException):
 def guard(parent, cmd, cwd, env, out, pidfile, windows_game, limit, log, after):
     """The guard process: starts cmd and outlives it. Whatever cmd starts stays
     below the guard, also when it detaches itself (subreaper), and ends with it."""
-    libc = ctypes.CDLL(None)
+    libc = None if MAC else ctypes.CDLL(None)
     os.setsid()
 
     def on_signal(*_):
@@ -1898,12 +1964,12 @@ def guard(parent, cmd, cwd, env, out, pidfile, windows_game, limit, log, after):
     def in_child():
         for s in SIGNALS:
             signal.signal(s, signal.SIG_DFL)
-        libc.prctl(PR_SET_PDEATHSIG, last, 0, 0, 0)  # should the guard be killed
+        libc and libc.prctl(PR_SET_PDEATHSIG, last, 0, 0, 0)  # should the guard be killed
     code, child, err = 0, None, None
     try:
         try:
-            libc.prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0)
-            libc.prctl(PR_SET_PDEATHSIG, signal.SIGTERM, 0, 0, 0)  # should zrn-games be killed
+            libc and libc.prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0)
+            libc and libc.prctl(PR_SET_PDEATHSIG, signal.SIGTERM, 0, 0, 0)  # should zrn-games be killed
             signal.pthread_sigmask(signal.SIG_UNBLOCK, SIGNALS)
             if os.getppid() != parent:
                 return 0
@@ -2057,6 +2123,8 @@ def add(path, name=None):
         raise Problem("This is not a game I know. Put it into the folder of its system in ~/Games.")
     path = media.stored(path, remember=True)
     if system == "windows":
+        if not emulator("windows"):
+            raise Problem("Windows games cannot be started on this system.")
         r = subprocess.run(["zrn-proton", "add", str(path)] + ([name] if name else []),
                            env=proton_env(), capture_output=True)
         if r.returncode:
@@ -2104,17 +2172,24 @@ def rpcs3_install(option, file, home):
     Its exit code says nothing: 0.0.44 aborts while it ends, after the work is
     done ("Verification failed" in ~manual_typemap)."""
     env = dict(os.environ, QT_QPA_PLATFORM="offscreen", XDG_CACHE_HOME=str(home))
-    if option == "--installfw":
+    if MAC:  # it goes by HOME alone, and Qt has only the one platform there
+        del env["QT_QPA_PLATFORM"]
+        env["HOME"] = str(home)
+        if option == "--installpkg":  # into the real hard disk of the console
+            (home / "Library/Application Support").mkdir(parents=True)
+            (home / "Library/Application Support/rpcs3").symlink_to(settings_dir("ps3"))
+    elif option == "--installfw":
         env["XDG_CONFIG_HOME"] = str(home)
     # 1: no core dump of that abort, not even through systemd-coredump
     limits = resource.getrlimit(resource.RLIMIT_CORE)
     resource.setrlimit(resource.RLIMIT_CORE, (min(1, limits[1]) if limits[1] >= 0 else 1, limits[1]))
     said = Log("ps3", f"Installing {clean(file.name)}")
-    said.files = [home / "rpcs3/RPCS3.log"]
+    log_file = home / ("Library/Caches" if MAC else "") / "rpcs3/RPCS3.log"
+    said.files = [log_file]
     guarded(emulator("ps3") + ["--headless", option, str(file)], env=env, out=subprocess.DEVNULL, limit=1500,
             log=said)
     try:
-        log = (home / "rpcs3/RPCS3.log").read_text("utf-8", "replace")
+        log = log_file.read_text("utf-8", "replace")
     except OSError:
         return False
     return "Successfully installed " in log
@@ -2144,7 +2219,7 @@ def setup_ps3(file):
                     raise Problem("RPCS3 could not install this package.")
             else:
                 done = rpcs3_install("--installfw", file, work)
-                new = work / "rpcs3/dev_flash"
+                new = work / ("Library/Application Support" if MAC else "") / "rpcs3/dev_flash"
                 if not done or not ps3_firmware(new):
                     raise Problem("RPCS3 could not install the system software. The file may be damaged, "
                                   "or the disk full.")
@@ -2589,6 +2664,8 @@ def list_games():
 
 def list_systems():
     for s, (name, folder, _, _, _) in SYSTEMS.items():
+        if MAC and s == "windows":
+            continue
         why = why_not(s)
         print(json.dumps({"system": s, "name": name, "installed": emulator(s) is not None,
                           "ready": why is None, "why": why, "folder": shown(GAMES / folder)}))

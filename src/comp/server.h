@@ -41,6 +41,7 @@ enum media_cmd {
 	CMD_VOLUME_UP, CMD_VOLUME_DOWN, CMD_MUTE, CMD_MIC_MUTE,
 	CMD_BRIGHTNESS_UP, CMD_BRIGHTNESS_DOWN,
 	CMD_PLAY, CMD_NEXT, CMD_PREV,
+	CMD_SCREENSHOT_FULL, CMD_SCREENSHOT_REGION,
 	CMD_COUNT,
 };
 
@@ -307,6 +308,7 @@ void layer_evacuate(struct output *from, struct output *to);
 void focus_app(struct server *s, struct app *a);
 void focus_update(struct server *s);
 void focus_cycle(struct server *s);
+void focus_cycle_prev(struct server *s);
 void focus_cycle_end(struct server *s);
 
 /* input.c */

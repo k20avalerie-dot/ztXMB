@@ -262,6 +262,18 @@ def test_focus():
     shell.do("zrn close_active")
     check(app.out.wait("^close a", mark, 1), "close_active asks the app")
 
+    app.do("win org.x.Web ff00ff00 0 0 0", "title org.x.Web Steam news - a")
+    app.do("win b ff0000ff 0 0 0")
+    for args, why in (("steam steam", "a title is no match"), ("web x.web", "nor is part of an id"), ("- -", "nor nothing")):
+        ev = shell.do("match " + args)
+        check(has(ev, "^focus_result 0"), why)
+    mark = len(app.out.lines)
+    ev = shell.do("match - ORG.X.WEB")
+    check(has(ev, "^focus_result 1") and app.out.wait("kb_enter org.x.Web", mark, 1), "the whole id is, in any case")
+    ev = shell.do("match b other")
+    check(has(ev, "^focus_result 1"), "so is the class")
+    app.do("destroy org.x.Web", "destroy b")
+
     app.do(f"layer top x HEADLESS-1 {TOP} {EXCLUSIVE} 0 50 ff00ff00")
     check(last(app.out.lines, "kb_enter").startswith("kb_enter top"), "exclusive on top layer")
     ev = app.do(f"lset top {TOP} {NONE}")
@@ -319,6 +331,10 @@ def test_keys():
     c.do("key 125 0")
     ev = c.tap(SUPER, TAB)
     check(last(ev, "kb_enter").startswith("kb_enter d"), "order was updated on release")
+    ev = c.do("key 56 1", "key 15 1", "key 15 0", "key 56 0")
+    check(last(ev, "kb_enter").startswith("kb_enter b"), f"Alt+Tab cycles to previous app ({last(ev, 'kb_enter')})")
+    ev = c.do("key 56 1", "key 15 1", "key 15 0", "key 56 0")
+    check(last(ev, "kb_enter").startswith("kb_enter d"), f"Alt+Tab toggles back ({last(ev, 'kb_enter')})")
     ev = c.tap(ALT, F4)
     check(has(ev, "^close d") and not has(ev, "^key 62"), "Alt+F4 closes the active app")
 

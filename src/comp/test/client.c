@@ -265,8 +265,11 @@ NOP(zrn_display_changed, struct zrn_xmb_manager_v1 *m)
 /* Order follows the generated header: menu_toggle, app_state,
  * app_info, apps_done, output_info, outputs_done, secondary_info,
  * secondaries_done, tiles_changed, primary_info, display_changed. */
+static void on_focus_result(void *d, struct zrn_xmb_manager_v1 *m, uint32_t found) {
+	printf("focus_result %u\n", found);
+}
 static const struct zrn_xmb_manager_v1_listener zrn_l =
-	{on_toggle, on_state, on_app_info, zrn_apps_done, zrn_info, zrn_done,
+	{on_toggle, on_state, on_focus_result, on_app_info, zrn_apps_done, zrn_info, zrn_done,
 	 on_secondary, zrn_secondaries_done, on_tiles, zrn_primary_info,
 	 zrn_display_changed};
 
@@ -598,6 +601,10 @@ static void run(char *line) {
 			sscanf(line, "%*s %*s %255s", b);
 			if (b[0]) zrn_xmb_manager_v1_tile_move_active(zrn, b);
 		}
+
+	} else if (!strcmp(c, "match")) { /* match WM_CLASS ID, "-" for none */
+		sscanf(line, "%*s %*s %255s", b);
+		zrn_xmb_manager_v1_focus_matching(zrn, strcmp(a, "-") ? a : "", strcmp(b, "-") ? b : "");
 	} else if (!strcmp(c, "sync")) { /* prints the token when all is processed */
 		wl_display_roundtrip(dpy);
 		wl_display_roundtrip(dpy);

@@ -31,8 +31,12 @@ static void session_do(const char *arg, int what)
             app.quit = true;
         return;
     }
+#ifdef __APPLE__
+    proc_change(ARGV("pmset", "sleepnow"), 20000, failed, NULL);
+#else
     static const char *const verb[] = {"poweroff", "reboot", "suspend"};
     proc_change(ARGV("systemctl", verb[what]), 20000, failed, NULL);
+#endif
 }
 
 static void ask(Item *it)
@@ -40,6 +44,12 @@ static void ask(Item *it)
     static const char *const q[] = {
         "Do you want to turn off the system?", "Do you want to restart the system?",
         "Do you want to put the system in standby mode?", "Do you want to log out?"};
+#ifdef __APPLE__
+    if (it->num == S_LOGOUT) {
+        dialog_confirm(NULL, "Do you want to quit XMB?", NULL, session_do, NULL, S_LOGOUT);
+        return;
+    }
+#endif
     const char *text = it->num == S_OFF ? tr("explore_category_user/msg_turnoff_system_ask", q[0])
                      : it->num == S_LOGOUT ? tr("explore_category_user/msg_logout_ask", q[3])
                                            : q[it->num];
@@ -66,17 +76,21 @@ static void user_info(const char *arg, int n)
     dialog_line("Session", g_getenv("XDG_SESSION_ID"));
 }
 
+#ifndef __APPLE__
 static void user_logout(const char *arg, int n)
 {
     (void)arg, (void)n;
     dialog_confirm(NULL, tr("explore_category_user/msg_logout_ask", "Do you want to log out?"),
                    NULL, session_do, NULL, S_LOGOUT);
 }
+#endif
 
 static void user_options(Item *it)
 {
     (void)it;
+#ifndef __APPLE__
     panel_add(tr("explore_category_user/msg_logout", "Log Out"), false, user_logout, NULL, 0);
+#endif
     panel_add(tr("explore_category_user/msg_info", "Information"), false, user_info, NULL, 0);
 }
 
@@ -88,10 +102,15 @@ static void act_user(Item *it)
 
 void users_populate(Level *l)
 {
+#ifdef __APPLE__ /* the system has its own menu for the rest */
+    add(l, "suspend", "Standby Mode", "suspend", S_SUSPEND);
+    add(l, "logout", "Quit XMB", "logout", S_LOGOUT);
+#else
     add(l, "off", tr("explore_category_user/msg_power_off_console2", "Turn Off System"), "power", S_OFF);
     add(l, "restart", "Restart System", "restart", S_RESTART);
     add(l, "suspend", "Standby Mode", "suspend", S_SUSPEND);
     add(l, "logout", tr("explore_category_user/msg_logout", "Log Out"), "logout", S_LOGOUT);
+#endif
     struct passwd *pw = getpwuid(getuid());
     if (!pw)
         return;

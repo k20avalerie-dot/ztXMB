@@ -10,6 +10,16 @@
 #include <string.h>
 #include <sys/stat.h>
 
+#ifdef __APPLE__ /* what the user chose in the Finder */
+#define PHOTO_PROGRAM "open"
+#define MUSIC_PROGRAM "open"
+#define VIDEO_PROGRAM "open"
+#else
+#define PHOTO_PROGRAM (have_program("imv") ? "imv" : "mpv --image-display-duration=inf")
+#define MUSIC_PROGRAM "mpv --force-window=immediate"
+#define VIDEO_PROGRAM "mpv"
+#endif
+
 typedef struct { char *name, *path; bool dir; gint64 mtime; guint64 size; } Entry;
 
 typedef struct {
@@ -219,12 +229,12 @@ void media_open(const char *path, int kind)
 {
     char *name = media_name(path);
     if (kind == MEDIA_PHOTO)
-        open_with("photo_command", have_program("imv") ? "imv" : "mpv --image-display-duration=inf",
+        open_with("photo_command", PHOTO_PROGRAM,
                   path, name);
     else if (kind == MEDIA_MUSIC)
-        open_with("music_command", "mpv --force-window=immediate", path, name);
+        open_with("music_command", MUSIC_PROGRAM, path, name);
     else
-        open_with("video_command", "mpv", path, name);
+        open_with("video_command", VIDEO_PROGRAM, path, name);
     g_free(name);
 }
 

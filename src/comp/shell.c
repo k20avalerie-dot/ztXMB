@@ -285,6 +285,32 @@ static void handle_tile_move_active(struct wl_client *c, struct wl_resource *r,
 	send_tiles_changed(s);
 }
 
+static bool same_id(const char *a, const char *b) {
+	return a && *a && b && !strcasecmp(a, b);
+}
+
+/* Only whole ids count: a title, or part of one, may name any other app. */
+static void handle_focus_matching(struct wl_client *c, struct wl_resource *r,
+		const char *wm_class, const char *id) {
+	(void)c;
+	struct server *s = wl_resource_get_user_data(r);
+	struct app *match = NULL, *a;
+	wl_list_for_each(a, &s->apps, link) {
+		if (a->mapped && (same_id(app_id(a), wm_class) || same_id(app_id(a), id))) {
+			match = a;
+			break;
+		}
+	}
+	if (match) {
+		if (s->menu_shown)
+			shell_menu_toggle(s);
+		focus_app(s, match);
+		zrn_xmb_manager_v1_send_focus_result(r, 1);
+	} else {
+		zrn_xmb_manager_v1_send_focus_result(r, 0);
+	}
+}
+
 static const struct zrn_xmb_manager_v1_interface impl = {
 	.destroy = handle_destroy,
 	.close_active = handle_close_active,
@@ -303,6 +329,7 @@ static const struct zrn_xmb_manager_v1_interface impl = {
 	.tile_move_serial = handle_tile_move_serial,
 	.tile_resize_serial = handle_tile_resize_serial,
 	.tile_shift_serial = handle_tile_shift_serial,
+	.focus_matching = handle_focus_matching,
 };
 
 static void on_resource_destroy(struct wl_resource *r) {
