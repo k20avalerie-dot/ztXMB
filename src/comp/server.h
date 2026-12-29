@@ -206,6 +206,9 @@ struct app {
 	bool floating;      /* dialog or fixed-size window: centred */
 	bool tiled;         /* gets tile_box from its output's tiling */
 	struct wlr_box tile_box; /* layout coords, valid when tiled */
+	bool laid_out;      /* app_layout has run at least once */
+	bool layout_tiled;  /* tiled state as of the last app_layout */
+	struct wlr_box layout_box; /* tile_box as of the last app_layout */
 	bool output_is_pinned; /* output was chosen by next_output or a pin */
 	bool tile_explicit;  /* user explicitly put it on the primary: tile there */
 	double solo_frac;    /* lone tiled app: width share (1 = full) */

@@ -271,12 +271,23 @@ void tile_shift_app(struct server *s, struct app *a, uint32_t dir) {
 void tile_relayout(struct server *s) {
 	struct output *o;
 	wl_list_for_each(o, &s->outputs, link) {
-		if (o->in_layout) {
-			struct app *a;
-			wl_list_for_each(a, &s->all_apps, all_link) {
-				if (a->output == o && a->mapped && !a->unmanaged)
-					app_layout(a);
-			}
+		if (!o->in_layout)
+			continue;
+		/* Re-box first, then lay out only apps whose tile state
+		 * actually changed. Re-configuring an unchanged app (e.g. a
+		 * fullscreen app on the primary) clears its surface, and
+		 * unfocused apps get no frame_done to redraw it. */
+		tile_assign_boxes(o);
+		struct app *a;
+		wl_list_for_each(a, &s->all_apps, all_link) {
+			if (a->output != o || !a->mapped || a->unmanaged)
+				continue;
+			if (!a->laid_out || a->tiled != a->layout_tiled ||
+				(a->tiled && (a->tile_box.x != a->layout_box.x ||
+					a->tile_box.y != a->layout_box.y ||
+					a->tile_box.width != a->layout_box.width ||
+					a->tile_box.height != a->layout_box.height)))
+				app_layout(a);
 		}
 	}
 }
@@ -307,6 +318,15 @@ void tile_move_app(struct server *s, struct app *a, struct output *o) {
 }
 
 /* Tell the app what size and state it should have. */
+static bool fixed_size(struct app *a)
+{
+	if (a->type != APP_XDG)
+		return false;
+	struct wlr_xdg_toplevel_state *st = &a->xdg->current;
+	return st->min_width > 0 && st->min_width == st->max_width &&
+		st->min_height > 0 && st->min_height == st->max_height;
+}
+
 void app_layout(struct app *a) {
 	if (a->unmanaged || !a->tree) {
 		return;
@@ -327,10 +347,10 @@ void app_layout(struct app *a) {
 		wlr_scene_rect_set_size(a->backdrop, area.width, area.height);
 	}
 	wlr_scene_node_set_enabled(&a->backdrop->node,
-		a->fullscreen && !a->floating);
+		a->fullscreen && !a->floating && !fixed_size(a));
 
 	if (a->type == APP_XDG) {
-		bool fill = !a->floating && !a->tiled;
+		bool fill = !a->floating && !a->tiled && !fixed_size(a);
 		wlr_xdg_toplevel_set_fullscreen(a->xdg, fill && a->fullscreen);
 		wlr_xdg_toplevel_set_maximized(a->xdg, fill && !a->fullscreen);
 		if (a->output) {
@@ -348,6 +368,9 @@ void app_layout(struct app *a) {
 	}
 #endif
 	app_place(a);
+	a->laid_out = true;
+	a->layout_tiled = a->tiled;
+	a->layout_box = a->tile_box;
 }
 
 /* Put the content where it belongs, given the size that the app chose. */

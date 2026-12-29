@@ -244,7 +244,7 @@ static void on_toggle(void *d, struct zrn_xmb_manager_v1 *m) { puts("menu_toggle
 static void on_state(void *d, struct zrn_xmb_manager_v1 *m, uint32_t n, const char *id,
 		const char *title, const char *out) {
 	(void)m;
-	printf("app_state %u '%s' '%.40s' on '%s'\n", n, id, title, out);
+	printf("app_state %u '%s' '%.40s' on '%s' %zu\n", n, id, title, out, strlen(title));
 }
 static void on_app_info(void *d, struct zrn_xmb_manager_v1 *m, uint32_t serial,
 		const char *id, const char *title, const char *out) {
